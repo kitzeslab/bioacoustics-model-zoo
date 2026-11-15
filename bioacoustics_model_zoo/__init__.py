@@ -56,6 +56,8 @@ from bioacoustics_model_zoo import humpback_whale
 from bioacoustics_model_zoo.humpback_whale import HumpbackWhale
 from bioacoustics_model_zoo import multispecies_whale
 from bioacoustics_model_zoo.multispecies_whale import MultiSpeciesWhale
+from bioacoustics_model_zoo import howlish
+from bioacoustics_model_zoo.howlish import HOWLish
 
 # HawkEars v1 (timm, opencv-python)
 from bioacoustics_model_zoo import bmz_hawkears
