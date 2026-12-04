@@ -1,39 +1,140 @@
 from pathlib import Path
+import warnings
 
 import pandas as pd
 import numpy as np
 import torch
 
-import opensoundscape
-from opensoundscape.preprocess.preprocessors import AudioAugmentationPreprocessor
-from opensoundscape.ml.dataloaders import SafeAudioDataloader
-from tqdm.autonotebook import tqdm
-from opensoundscape.ml.cnn import CNN
-from opensoundscape import Audio, Action
+from opensoundscape.preprocess.preprocessors import (
+    AudioPreprocessor,
+)
+from opensoundscape.ml.cnn import SpectrogramClassifier
 
 from bioacoustics_model_zoo.utils import (
     AudioSampleArrayDataloader,
-    download_file,
-    download_cached_file,
+    collate_to_torch_tensor,
     register_bmz_model,
 )
 from bioacoustics_model_zoo.tensorflow_wrapper import (
     TensorFlowModelWithPytorchClassifier,
 )
 
-
 BIRDNET_HF_HANDLES = {
-    "2.4":{
+    "2.4": {
         "repo_id": "sammlapp/BirdNET_v2.4",
         "tflite_FP16_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP16.tflite",
-        "tflite_FP32_checkpoint":"V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite",
+        "tflite_FP32_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite",
         "tflite_FP16_metamodel": "V2.4/BirdNET_GLOBAL_6K_V2.4_MData_Model_FP16.tflite",
-        "labels":"V2.4/BirdNET_GLOBAL_6K_V2.4_Labels.txt",
+        "labels": "V2.4/BirdNET_GLOBAL_6K_V2.4_Labels.txt",
         "tf_model": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model",
-    }
+    },
+    "3.0": {
+        "repo_id": "sammlapp/BirdNET-v3.0",
+        "pt_checkpoint": "BirdNET+_V3.0_Global_12K_FP32.pt",
+        "onnx_checkpoint": "BirdNET+_V3.0_Global_12K_FP16_pruned.onnx",
+        "labels": "BirdNET+_V3.0_Global_12K_Labels.csv",
+        "taxonomy": "BirdNET+_Taxonomy_v0.5-Nov2026.zip",
+    },
 }
+
+
 @register_bmz_model
-class BirdNET(TensorFlowModelWithPytorchClassifier):
+class BirdNET_V3(SpectrogramClassifier):
+    """BirdNET V3 model in PyTorch
+
+    The BirdNET model is developed by the K. Lisa Yang Center for Conservation
+    Bioacoustics at the Cornell Lab of Ornithology in collaboration with
+    Chemnitz University of Technology. Go to https://birdnet.cornell.edu to
+    learn more about the project.
+
+    The model is published under the Apache 2.0 license with an acceptable use
+    policy:
+    https://github.com/birdnet-team/model-converter/blob/main/ACCEPTABLE_USE.md
+
+    The model was developed by Mario Lasseck, Maximilian Eibl, Holger Klinck,
+    and Stefan Kahl and is published on
+    [Zenodo](https://zenodo.org/records/24362980). This implementation downloads
+    the pytorch checkpoint from HugingFace Hub (sammlapp/BirdNET-v3.0). Onnx and
+    tflite model formats are also provided on the Zenodo repository.
+
+    The model is available via the BirdNET-Analyze package and application
+    ([repo](https://github.com/birdnet-team/BirdNET-Analyzer)). Implementation in the
+    Bioacoustic Model Zoo is intended to provide a unified API across bioacoustic
+    models, with support for inference, embedding, and GPU acceleration.
+
+    Args:
+        version: version of the BirdNET model to use [default: "3.0"]
+        - currently, only version "3.0" is supported; see also BirdNET_V2
+        class_names: which column of the class labels to use as class names [default: "scientific_name"]
+            - options: 'scientific_name', 'common_name', 'inat_id', 'ebird_code',
+                'common_name_en', and more: see `self.class_df.columns` for full list
+
+    Methods:
+        predict: generate per-class confidence scores for 3 second audio clips
+        embed: generate a 1280-dim embedding feature for each 3 second audio clip
+        (and others; see opensoundscape.SpectrogramClassifier documentation)
+    """
+
+    def __init__(self, version="3.0", class_names="scientific_name"):
+        # download model checkpoint and class labels from Hugging Face Hub
+        import huggingface_hub
+
+        weights_path = huggingface_hub.hf_hub_download(
+            "sammlapp/BirdNET-v3.0",
+            "BirdNET+_V3.0_Global_12K_FP32.pt",
+        )
+        classes_path = huggingface_hub.hf_hub_download(
+            "sammlapp/BirdNET-v3.0",
+            "BirdNET+_V3.0_Global_12K_Labels.csv",
+        )
+        arch = torch.jit.load(weights_path, map_location="cpu")
+        classes = pd.read_csv(classes_path)
+        if class_names not in classes.columns:
+            raise ValueError(
+                f"class_names must be one of {list(classes.columns)}, got {class_names}"
+            )
+        super().__init__(
+            architecture=arch,
+            classes=classes[class_names].values,
+            sample_duration=3,
+            sample_rate=32000,
+            preprocessor_cls=AudioPreprocessor,
+        )
+        self.class_df = classes
+        self.class_outputs_key = "logits"
+
+    def _check_or_get_default_embedding_layer(self, target):
+        return "embeddings"
+
+    def generate_cams(self, *args, **kwargs):
+        raise NotImplementedError(
+            "CAM generation is not implemented for BirdNET V3, as the model is compiled to TorchScript"
+        )
+
+    def batch_forward(self, batch_samples, targets=("logits",), avgpool=True):
+        """
+        Forward pass for a batch of data
+
+        Args:
+            batch_samples: a batch of samples from a dataloader
+            targets: tuple of returned items, any of: 'logits', 'embeddings'
+            avgpool: Not implemented (BirdNET V3 returns global pooled embedding features)
+        Returns:
+            dictionary with key for each output request in `targets`
+        """
+        if not avgpool == True:
+            raise NotImplementedError("Only avgpool=True is supported by BirdNET V3")
+        batch_data, _ = collate_to_torch_tensor(batch_samples)
+        logits, embeddings = self.network(batch_data.to(self.device))
+        returns = {
+            "logits": logits.detach().cpu(),
+            "embeddings": embeddings.detach().cpu(),
+        }
+        return {k: v for k, v in returns.items() if k in targets}
+
+
+@register_bmz_model
+class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
     def __init__(
         self,
         version="2.4",
@@ -66,12 +167,12 @@ class BirdNET(TensorFlowModelWithPytorchClassifier):
             version: only '2.4' is currently supported for automatic download. However,
                 if you are specifying checkpoint downloads or local paths for version other than
                 2.4, pass the BirdNet model version to correctly set the model.version attribute
-            tflite_path: default None downloads the BirdNET FP16 model from HuggingFace. 
-                Can also be a local path to a .tflite file 
+            tflite_path: default None downloads the BirdNET FP16 model from HuggingFace.
+                Can also be a local path to a .tflite file
             label_path: default None downloads the BirdNET labels.txt from HuggingFace.
                 Can also be a local path to a .txt file
             num_tflite_threads: number of threads for TFLite interpreter
-            
+
         Note: Caching is managed by huggingface_hub
 
         Returns:
@@ -85,7 +186,7 @@ class BirdNET(TensorFlowModelWithPytorchClassifier):
         Example:
         ```
         import bioacoustics_model_zoo as bmz
-        m=bmz.BirdNET()
+        m=bmz.BirdNET_V2()
         m.predict(['test.wav'],batch_size=64) # returns dataframe of per-class scores
         m.embed(['test.wav']) # returns dataframe of embeddings
         ```
@@ -113,15 +214,15 @@ class BirdNET(TensorFlowModelWithPytorchClassifier):
         if label_path is None:
             label_path = huggingface_hub.hf_hub_download(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
-                filename=BIRDNET_HF_HANDLES[self.version]["labels"]
+                filename=BIRDNET_HF_HANDLES[self.version]["labels"],
             )
-        else: # assert local path exists
+        else:  # assert local path exists
             label_path = Path(label_path).resolve()
             assert label_path.exists(), f"Label path {label_path} does not exist"
         if tflite_path is None:
             tflite_path = huggingface_hub.hf_hub_download(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
-                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP16_checkpoint"]
+                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP16_checkpoint"],
             )
         else:
             tflite_path = Path(tflite_path).resolve()
@@ -194,18 +295,42 @@ class BirdNET(TensorFlowModelWithPytorchClassifier):
         batch_embeddings = self.tf_model.get_tensor(embedding_idx)
         if "embedding" in targets:
             outs["embedding"] = batch_embeddings
-        if self._class_outputs_key in targets:  # add class logit score predictions (-1 key by default)
-            outs[self._class_outputs_key] = self.tf_model.get_tensor(output_details["index"])
+        if (
+            self._class_outputs_key in targets
+        ):  # add class logit score predictions (-1 key by default)
+            outs[self._class_outputs_key] = self.tf_model.get_tensor(
+                output_details["index"]
+            )
         if "custom_classifier" in targets:
             # run self.network on the features from birdnet to predict using self.network
             tensors = torch.tensor(batch_embeddings).to(self.device)
             self.network.to(self.device)
             outs["custom_classifier"] = self.network(tensors).detach().cpu().numpy()
-                
+
         return outs
 
     def _check_or_get_default_embedding_layer(self, target_layer=None):
         return "embedding"
+
+
+class BirdNET(BirdNET_V2):
+    """Deprecated alias for BirdNET_V2; will be removed in the next release.
+
+    Use `BirdNET_V2` (BirdNET 2.4, TFLite) or `BirdNET_V3` (BirdNET+ 3.0, PyTorch).
+
+    Kept as a subclass, not registered with `list_models()`, so that models saved
+    as `BirdNET` with `.save()` can still be loaded.
+    """
+
+    def __init__(self, *args, **kwargs):
+        warnings.warn(
+            "bioacoustics_model_zoo.BirdNET is deprecated and will be removed in the "
+            "next release. Use BirdNET_V2 for the same model (BirdNET 2.4), or "
+            "BirdNET_V3 for the newer BirdNET+ 3.0 model.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        super().__init__(*args, **kwargs)
 
 
 @register_bmz_model
@@ -217,7 +342,7 @@ class BirdNETOccurrenceModel:
     adapted from BirdNET-Analyzer occurrence meta-model on GitHub
 
     Args:
-        version: BirdNET version to use for meta-model. 
+        version: BirdNET version to use for meta-model.
             Currently only 2.4 is supported for automatic download.
             Can specify other veresion if providing paths to local checkpoint and label files
         checkpoint_path: path to .tflite checkpoint file
@@ -249,6 +374,7 @@ class BirdNETOccurrenceModel:
         try:
             import ai_edge_litert.interpreter as tflite
             import huggingface_hub
+
             resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
         except ModuleNotFoundError as exc:
             try:
@@ -267,9 +393,9 @@ class BirdNETOccurrenceModel:
         if label_path is None:
             label_path = huggingface_hub.hf_hub_download(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
-                filename=BIRDNET_HF_HANDLES[self.version]["labels"]
+                filename=BIRDNET_HF_HANDLES[self.version]["labels"],
             )
-        else: # assert local path exists
+        else:  # assert local path exists
             label_path = Path(label_path).resolve()
             assert label_path.exists(), f"Label path {label_path} does not exist"
 
@@ -283,12 +409,11 @@ class BirdNETOccurrenceModel:
         if checkpoint_path is None:
             model_path = huggingface_hub.hf_hub_download(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
-                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP16_metamodel"]
+                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP16_metamodel"],
             )
         else:
             model_path = Path(checkpoint_path).resolve()
             assert model_path.exists(), f"Model path {model_path} does not exist"
-
 
         self.interpreter = tflite.Interpreter(
             model_path=model_path,

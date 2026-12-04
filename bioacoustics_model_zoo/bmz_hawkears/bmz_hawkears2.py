@@ -1,17 +1,14 @@
 """Run HawkEars v2.x model ensembles in Sound Event Detection mode using BriteKit"""
 
 from typing import Literal
-import zipfile
 import numpy as np
 from copy import deepcopy
-import functools
 
 from pathlib import Path
 from opensoundscape.ml.cnn import register_model_cls
 
 from bioacoustics_model_zoo.utils import register_bmz_model
 from bioacoustics_model_zoo.cache import get_model_cache_dir
-import yaml
 import pandas as pd
 
 try:
@@ -116,8 +113,7 @@ class HawkEars2:
         package version matching the desired model version
         (e.g., `pip install hawkears==2.2.0`).
 
-        NOTE: this implementation does not support training or generation of embeddings. It currently also
-        does not support the generation of scores for fixed-length clips, it only generates 'labels'.
+        NOTE: this implementation does not support training or generation of embeddings.
 
         Downloads the HawkEars2 model checkpoints to the bioacoustics_model_zoo cache directory if needed,
         and initializes the Analyzer with the config file. To use a custom config, create a copy of

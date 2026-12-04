@@ -185,6 +185,24 @@ def collate_to_np_array(audio_samples):
         ) from exc
 
 
+def collate_to_torch_tensor(audio_samples):
+    """
+    takes list of AudioSample objects with type(sample.data)==opensoundscape.Audio
+    and returns (samples, labels);
+        - samples is torch.tensor of shape [batch, length of audio signal]
+        - labels is torch.tensor of shape [batch, n_classes]
+    """
+    try:
+        return (
+            torch.tensor([a.data.samples for a in audio_samples]),
+            torch.tensor([a.labels.values for a in audio_samples]),
+        )
+    except Exception as exc:
+        raise ValueError(
+            "Must pass list of AudioSample with Audio object as .data"
+        ) from exc
+
+
 class AudioSampleArrayDataloader(SafeAudioDataloader):
     def __init__(self, *args, **kwargs):
         """Load audio samples, collating to np.array of audio signals unless collate_fn is specified.

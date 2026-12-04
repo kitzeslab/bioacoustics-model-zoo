@@ -90,7 +90,7 @@ class TestBasicFunctionality:
 
         # The test passes as long as no unexpected errors occur
         # and we get the expected models in the list
-        expected_models = ["BirdNET", "HawkEars", "RanaSierraeCNN"]
+        expected_models = ["BirdNET_V2", "BirdNET_V3", "HawkEars", "RanaSierraeCNN"]
         found_expected = [m for m in expected_models if m in models]
         assert len(found_expected) > 0, "Should find at least some expected models"
 

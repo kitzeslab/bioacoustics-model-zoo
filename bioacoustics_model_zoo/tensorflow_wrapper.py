@@ -192,7 +192,7 @@ class TensorFlowModelWithPytorchClassifier(CNN):
         Example:
         ```
         import bioacoustics_model_zoo as bmz
-        model = bmz.BirdNET()
+        model = bmz.BirdNET_V2()
         model.initialize_custom_classifier(hidden_layer_sizes=(256,), classes=["A", "B", "C"])
         model.train(train_df, validation_df)
         model.predict(validation_df)
@@ -250,10 +250,10 @@ class TensorFlowModelWithPytorchClassifier(CNN):
 
         Sets self.use_custom_classifier to True, since loading from a file
         is only necessary if the user has trained a custom classifier
-        (otherwise simply use BirdNET() to create a new model)
+        (otherwise simply use BirdNET_V2() to create a new model)
 
         Args:
-            path: path to model saved using BirdNET.save()
+            path: path to model saved using BirdNET_V2.save()
             kwargs are passed to self.__init__()
 
         Returns:
@@ -279,7 +279,7 @@ class TensorFlowModelWithPytorchClassifier(CNN):
             # load up the weights and instantiate from dictionary keys
             # includes preprocessing parameters and settings
             # assumes that model_dict["architecture"] is a tuple of args for __init__
-            # of the MLPClassifier class (which will be true if model was saved with BirdNET.save()
+            # of the MLPClassifier class (which will be true if model was saved with BirdNET_V2.save()
             # and MLPClassifier was used to create the model.network)
             model = cls(**kwargs)
             hidden_layer_sizes = model_dict["architecture"][2]

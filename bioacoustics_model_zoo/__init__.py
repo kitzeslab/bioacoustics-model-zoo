@@ -88,9 +88,12 @@ class MissingTFLiteDependency:
 if ai_edge_litert is None and tf is None:
 
     @register_bmz_model
-    class BirdNET(MissingTFLiteDependency):
+    class BirdNET_V2(MissingTFLiteDependency):
 
         pass
+
+    # deprecated alias for BirdNET_V2 (not registered)
+    BirdNET = BirdNET_V2
 
     @register_bmz_model
     class BirdNETOccurrenceModel(MissingTFLiteDependency):
@@ -98,7 +101,11 @@ if ai_edge_litert is None and tf is None:
         pass
 
 else:
-    from bioacoustics_model_zoo.birdnet import BirdNET, BirdNETOccurrenceModel
+    from bioacoustics_model_zoo.birdnet import (
+        BirdNET,  # deprecated alias for BirdNET_V2
+        BirdNET_V2,
+        BirdNETOccurrenceModel,
+    )
     from bioacoustics_model_zoo import perch_v2_litert
     from bioacoustics_model_zoo.perch_v2_litert import Perch2LiteRT
 
@@ -204,11 +211,13 @@ class MissingBirdSetDependency:
     """
 
     def __init__(self, *args, **kwargs):
-        raise ImportError("""BirdSetConvNeXT dependency missing!
+        raise ImportError(
+            """BirdSetConvNeXT dependency missing!
 
             try:
             pip install torch torchaudio torchvision transformers
-            """)
+            """
+        )
 
 
 if transformers is None or torchaudio is None:
@@ -257,6 +266,7 @@ from bioacoustics_model_zoo import rana_sierrae_cnn
 from bioacoustics_model_zoo.rana_sierrae_cnn import RanaSierraeCNN
 from bioacoustics_model_zoo.perch_v2_onnx import Perch2ONNX
 from bioacoustics_model_zoo.birdnet_geomodel import BirdNETGeomodel
+from bioacoustics_model_zoo.birdnet import BirdNET_V3
 
 if batdetect2 is not None:
     from bioacoustics_model_zoo.bmz_bat_detect2 import BatDetect2

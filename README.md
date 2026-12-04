@@ -24,7 +24,7 @@ pip install bioacoustics-model-zoo
 
 # Install with specific model dependencies
 pip install bioacoustics-model-zoo[hawkears]  # For HawkEars models
-pip install bioacoustics-model-zoo[birdnet]   # For BirdNET model
+pip install bioacoustics-model-zoo[birdnet]   # For BirdNET V2 model (BirdNET V3 needs no extras)
 pip install bioacoustics-model-zoo[tensorflow] # For TensorFlow models (Perch, YAMNet)
 pip install bioacoustics-model-zoo[birdset]   # For BirdSet models
 pip install bioacoustics-model-zoo[perch]   # For Perch models
@@ -64,7 +64,7 @@ pip install torch torchvision torchaudio transformers
 # For TensorFlow models (Perch, YAMNet)
 pip install tensorflow kagglehub
 
-# For BirdNET (Note: LiteRT not available on Windows yet)
+# For BirdNET V2 (Note: LiteRT not available on Windows yet)
 pip install ai-edge-litert
 ```
 
@@ -99,7 +99,7 @@ bmz.describe_models()
 
 Get a ready-to-use model object: choose from the models listed in the previous command
 ```python
-model = bmz.BirdNET()
+model = bmz.BirdNET_V2()
 ```
 
 ### Inference:
@@ -110,7 +110,7 @@ For instance, use a classification model to generate class presence predictions 
 
 ```python
 audio_file_path = bmz.birds_path # path to a 10-second audio clip
-model = bmz.BirdNET()
+model = bmz.BirdNET_V2()
 scores = model.predict([audio_file_path],activation_layer='softmax')
 scores
 ```
@@ -222,9 +222,25 @@ m.save(save_path)
 # m = bmz.Perch2.load(save_path)
 ```
 
-### [BirdNET](https://github.com/kahst/BirdNET-Analyzer)
+### [BirdNET V3](https://github.com/birdnet-team/BirdNET-Analyzer)
 
-Classification and embedding model trained on a large set of annotated bird vocalizations
+BirdNET+ V3.0: PyTorch classification and embedding model for ~11,700 species (3 second clips at 32 kHz). Runs on GPU; no TensorFlow or LiteRT needed.
+
+Example:
+
+```python
+import bioacoustics_model_zoo as bmz
+m = bmz.BirdNET_V3()  # class names are scientific names by default
+# m = bmz.BirdNET_V3(class_names="common_name")  # or any column of m.class_df
+m.predict(['test.wav']) # returns dataframe of per-class scores
+m.embed(['test.wav']) # returns dataframe of 1280-dim embeddings
+```
+
+### [BirdNET V2](https://github.com/kahst/BirdNET-Analyzer)
+
+BirdNET 2.4: classification and embedding model trained on a large set of annotated bird vocalizations (6,522 classes)
+
+> `bmz.BirdNET` is a deprecated alias for `bmz.BirdNET_V2` and will be removed in the next release.
 
 Additional required packages:
 
@@ -234,7 +250,7 @@ Example:
 
 ```python
 import bioacoustics_model_zoo as bmz
-m = bmz.BirdNET()
+m = bmz.BirdNET_V2()
 m.predict(['test.wav']) # returns dataframe of per-class scores
 m.embed(['test.wav']) # returns dataframe of embeddings
 ```
@@ -251,8 +267,8 @@ through. Once you have multi-hot training and validation label dataframes with
 looks like this:
 
 ```python
-# load the pre-trained BirdNET tensorflow model
-m=bmz.BirdNET()
+# load the pre-trained BirdNET V2 tflite model
+m=bmz.BirdNET_V2()
 # add a 2-layer PyTorch classification head
 m.initialize_custom_classifier(classes=train_df.columns, hidden_layer_sizes=(100,))
 # embed the training/validation samples with 5 augmented variations each,
@@ -267,7 +283,7 @@ m.train(
 # save the custom BirdNET model to a file
 m.save(save_path)
 # later, to reload your fine-tuned BirdNET from the saved object:
-# m = bmz.BirdNET.load(save_path)
+# m = bmz.BirdNET_V2.load(save_path)
 ```
 
 ### [BirdNET Occurrence Model](https://github.com/kahst/BirdNET-Analyzer)
@@ -438,7 +454,7 @@ predictions = m.predict(['test.wav']) # predict on the model's classes
 embeddings = m.embed(['test.wav']) # generate embeddings on each 5 sec of audio
 ```
 
-Training: see `BirdNET` example above, training is equivalent (only trains
+Training: see `BirdNET V2` example above, training is equivalent (only trains
 shallow classifier on frozen feature extractor).
 
 ### [HawkEars](https://github.com/jhuus/HawkEars1)
