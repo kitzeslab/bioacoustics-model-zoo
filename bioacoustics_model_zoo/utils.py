@@ -8,6 +8,27 @@ import hashlib
 BMZ_MODEL_LIST = []
 
 
+def perch_normalize(audio, peak_level=0.25):
+    """Subtract the mean, then scale so the max absolute value is `peak_level`
+
+    Matches perch_hoplite's TaxonomyModelTF.normalize_audio, the preprocessing
+    used for Perch v1 and Perch v2. Unlike opensoundscape.Audio.normalize, the
+    mean (DC offset) is removed first. All-zero audio is returned unchanged.
+
+    Args:
+        audio: opensoundscape.Audio object
+        peak_level: maximum absolute value of the returned samples [default: 0.25]
+
+    Returns:
+        new Audio object with normalized samples
+    """
+    samples = audio.samples - np.mean(audio.samples)
+    peak = np.max(np.abs(samples)) if len(samples) > 0 else 0
+    if peak > 0:
+        samples = samples / peak * peak_level
+    return audio._spawn(samples=samples)
+
+
 def list_models():
     """return dictionary of available model names and classes"""
     global BMZ_MODEL_LIST

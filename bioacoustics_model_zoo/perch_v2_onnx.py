@@ -4,6 +4,8 @@ from opensoundscape import ONNXModel
 from opensoundscape.preprocess.actions import Action
 from opensoundscape import Audio
 
+from bioacoustics_model_zoo.utils import perch_normalize
+
 PERCH2_ONNX_HF_HANDLES = {
     "with_classifier": {
         "repo": "justinchuby/Perch-onnx",
@@ -51,7 +53,7 @@ class Perch2ONNX(ONNXModel):
         self.embedding_size = 1536
         
         # specify preprocessing
-        normalize_action = Action(Audio.normalize, peak_level=0.25)
+        normalize_action = Action(perch_normalize, peak_level=0.25)
         self.preprocessor.insert_action('normalize', normalize_action)
 
     

@@ -12,6 +12,7 @@ import opensoundscape
 from opensoundscape.preprocess.actions import Action
 from bioacoustics_model_zoo.utils import (
     AudioSampleArrayDataloader,
+    perch_normalize,
     register_bmz_model,
 )
 
@@ -184,13 +185,12 @@ class Perch2(TensorFlowModelWithPytorchClassifier):
         # match the resampling method used by Perch / HopLite repo
         self.preprocessor.pipeline["load_audio"].params["resample_type"] = "polyphase"
 
-        # during inference, Perch rescales with per-sample peak normalization to 0.25
+        # during inference, Perch removes the mean then rescales with per-sample
+        # peak normalization to 0.25 (perch_hoplite TaxonomyModelTF.normalize_audio)
         # https://github.com/kitzeslab/bioacoustics-model-zoo/issues/30#issuecomment-3134186126
         self.preprocessor.insert_action(
             action_index="normalize_signal",
-            action=Action(
-                opensoundscape.Audio.normalize, is_augmentation=False, peak_level=0.25
-            ),
+            action=Action(perch_normalize, is_augmentation=False, peak_level=0.25),
         )
 
         # if on a mac, disable XLA JIT to avoid TF hanging behavior (as of TF 2.21.0, March 2026)

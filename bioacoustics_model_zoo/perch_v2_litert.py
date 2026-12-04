@@ -10,7 +10,11 @@ from opensoundscape.preprocess.preprocessors import AudioAugmentationPreprocesso
 from bioacoustics_model_zoo.tensorflow_wrapper import (
     TensorFlowModelWithPytorchClassifier,
 )
-from bioacoustics_model_zoo.utils import AudioSampleArrayDataloader, register_bmz_model
+from bioacoustics_model_zoo.utils import (
+    AudioSampleArrayDataloader,
+    perch_normalize,
+    register_bmz_model,
+)
 
 
 @register_bmz_model
@@ -122,12 +126,10 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
         # match the resampling method used by Perch / HopLite repo
         self.preprocessor.pipeline["load_audio"].params["resample_type"] = "polyphase"
 
-        # apply per-sample normalization to peak=0.25 to match Perch / HopLite repo preprocessing
+        # remove the mean then normalize each sample to peak=0.25 to match Perch / HopLite repo preprocessing
         self.preprocessor.insert_action(
             action_index="normalize_signal",
-            action=Action(
-                opensoundscape.Audio.normalize, is_augmentation=False, peak_level=0.25
-            ),
+            action=Action(perch_normalize, is_augmentation=False, peak_level=0.25),
         )
 
     def batch_forward(
