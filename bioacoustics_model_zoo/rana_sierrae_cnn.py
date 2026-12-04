@@ -2,6 +2,7 @@ from opensoundscape import CNN as _CNN
 import opensoundscape
 from opensoundscape.ml.cnn_architectures import resnet18
 import torch
+from packaging.version import Version
 from bioacoustics_model_zoo.utils import register_bmz_model
 import warnings
 
@@ -46,7 +47,7 @@ class RanaSierraeCNN(_CNN):
         self.preprocessor.pipeline.bandpass.set(min_f=300, max_f=2000)
 
         # use legacy interpolation mode
-        if opensoundscape.__version__ >= "0.13.0":
+        if Version(opensoundscape.__version__) >= Version("0.13.0"):
             warnings.warn(
                 """This model was trained with OpenSoundscape <0.13.0, which
                 computed spectrograms differently than later versions. The model
