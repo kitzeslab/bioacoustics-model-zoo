@@ -5,7 +5,7 @@ description = "Public repository of machine learning models for bioacoustics, wi
 authors = [{ name = "sammlapp", email = "sammlapp@gmail.com" }]
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.11,<3.14"
 keywords = ["bioacoustics", "machine-learning", "audio", "ecology", "birds", "sound-classification", "deep-learning"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -15,7 +15,6 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Analysis",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -25,6 +24,7 @@ dependencies = [
     "opensoundscape~=0.13.2",
     "PyGithub>=2.6.1",
     "huggingface-hub>=0.33.4",
+    "packaging>=20.0",
 ]
 
 [project.urls]
@@ -40,7 +40,7 @@ birdnet = ["ai-edge-litert>=2.1.2"]
 hawkears = ["torch>=1.13.0", "torchvision>=0.14.0", "torchaudio>=0.13.0", "timm>=0.9.0", "opencv-python>=4.13.0"]
 birdset = ["torch>=1.13.0", "torchvision>=0.14.0", "torchaudio>=0.13.0", "transformers>=4.20.0"]
 pytorch = ["torch>=1.13.0", "torchvision>=0.14.0", "torchaudio>=0.13.0"]
-hawkears2 = ["hawkears>=2.2.0"]
+hawkears2 = ["hawkears>=2.3.0"]
 all = [
     "tensorflow>=2.20.0",
     "tf-keras>=2.20.0",
@@ -52,7 +52,7 @@ all = [
     "timm>=0.9.0",
     "opencv-python>=4.13.0",
     "transformers>=4.20.0",
-    "hawkears>=2.2.0",
+    "hawkears>=2.3.0",
 ]
 
 [dependency-groups]

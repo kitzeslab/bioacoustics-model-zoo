@@ -1,60 +1,185 @@
-"""Run HawkEars v2.x model ensembles in Sound Event Detection mode using BriteKit"""
+"""Run HawkEars v2.x model ensembles through the HawkEars Analyzer
 
-from typing import Literal
-import numpy as np
+All inference methods (label, predict, predict_frames) run HawkEars' own
+pipeline, hawkears.core.analyzer.Analyzer.run(). For each recording, it:
+1. scores staggered clips with each model in the ensemble and averages the
+   models' sound event detection (SED) outputs into one score per 0.25 s frame
+2. runs heuristics that edit the frame scores in place. The default
+   CanadaHeuristicsManager runs the low-band classifier (Ruffed Grouse and
+   Spruce Grouse), then sound-alike, boost and lower-score adjustments
+3. zeroes the scores of classes on the exclude list and, if a region or
+   location is given, of species that are rare there
+4. converts the frame scores to labels
+
+label() returns the step 4 output. predict_frames() and predict() return the
+frame scores after step 2: BMZ supplies the heuristics manager
+(Analyzer._load_heuristics_manager), runs the selected heuristics, then keeps a
+copy of the frame scores. If a region or lat/lon is given, classes that step 3
+filters out as rare are set to NaN; the exclude list is not applied.
+predict() takes the max frame score within each clip.
+"""
+
+from contextlib import contextmanager
 from copy import deepcopy
-
 from pathlib import Path
+import os
+import tempfile
+import threading
+from typing import Literal
+import warnings
+
+import numpy as np
+import pandas as pd
 from opensoundscape.ml.cnn import register_model_cls
+from opensoundscape.utils import generate_clip_times_df
 
 from bioacoustics_model_zoo.utils import register_bmz_model
 from bioacoustics_model_zoo.cache import get_model_cache_dir
-import pandas as pd
 
 try:
-    from britekit.core.util import get_range
+    from hawkears.core.analyzer import Analyzer
+    from hawkears.heuristics.base import HeuristicsManager
 except ImportError:
-    get_range = None
+    # HawkEars2.__init__ raises an informative error if hawkears is missing
+    Analyzer = object
+    HeuristicsManager = object
 
 
-# HakwEars's custom spacing out of ensembled models' event times
-# note that the logic seems to assume 3s clips even though clip_duration is configurable
-def get_start_time_offsets(n_models, clip_duration):
-    end_offset = clip_duration - 0.5
-    initial_start_times = get_range(0, end_offset, 0.5)
+class _FrameMapCapture(HeuristicsManager):
+    """Run the selected heuristics on a recording's frame map, then keep a copy
 
-    if n_models > 10:
-        pass  # use the default initial_start_times from above
-    elif n_models == 10:
-        # space out the last 3
-        initial_start_times.extend([0, 1, 2])
-    elif n_models == 9:
-        # space out the last 3
-        initial_start_times.extend([0, 1, 2])
-    elif n_models == 8:
-        # space out the last 2
-        initial_start_times.extend([0, 1.5])
-    elif n_models == 4:
-        initial_start_times = [
-            0,
-            0.75,
-            1.5,
-            2.25,
-        ]
-    elif n_models == 3:
-        initial_start_times = [0, 1, 2]
-    elif n_models == 2:
-        initial_start_times = [0, 1.5]
-    elif n_models == 1:
-        initial_start_times = [0]
+    Analyzer calls process_recording() once per recording, after the ensemble
+    has produced the frame map and before excluded or rare classes are zeroed.
 
-    # Remove any that go past end of clip
-    for i in range(1, len(initial_start_times), 1):
-        if initial_start_times[i] > end_offset:
-            initial_start_times = initial_start_times[:i]
-            break
+    Args:
+        analyzer: the _BMZAnalyzer that receives captured frame maps
+        handler: callable(recording_path, frame_map, start_seconds) that edits
+            frame_map in place, or None to apply no heuristics
+    """
 
-    return initial_start_times
+    def __init__(self, analyzer, handler):
+        self.analyzer = analyzer
+        self.handler = handler
+
+    def process_recording(self, recording_path, frame_map, start_seconds):
+        if frame_map is None:
+            return
+        if self.handler is not None:
+            self.handler(recording_path, frame_map, start_seconds)
+        if self.analyzer.capture_frame_maps:
+            with self.analyzer.frame_maps_lock:
+                self.analyzer.frame_maps[recording_path] = frame_map.copy()
+
+
+class _BMZAnalyzer(Analyzer):
+    """HawkEars Analyzer that can select heuristics and capture frame maps
+
+    Args:
+        cfg: HawkEars config. cfg.hawkears.low_band_classifier controls whether
+            the low-band classifier runs.
+        heuristics: if True, use the heuristics manager named in
+            cfg.hawkears.heuristics_manager (by default CanadaHeuristicsManager,
+            which includes the low-band classifier). If False, run only the
+            low-band classifier (if enabled in cfg) and no other heuristics.
+        capture_frame_maps: if True, store a copy of each recording's frame map
+            in self.frame_maps, keyed by recording path. If location filtering
+            is active, also store in self.occurrence_filtered a boolean array
+            marking classes that HawkEars filters out as rare for that
+            recording's location and date.
+    """
+
+    def __init__(self, cfg, heuristics=True, capture_frame_maps=False):
+        super().__init__(cfg)
+        self.heuristics = heuristics
+        self.capture_frame_maps = capture_frame_maps
+        self.frame_maps = {}
+        self.occurrence_filtered = {}
+        self.frame_maps_lock = threading.Lock()
+
+    def _load_heuristics_manager(self, audio):
+        if self.heuristics:
+            manager = super()._load_heuristics_manager(audio)
+            handler = None if manager is None else manager.process_recording
+        elif self.cfg.hawkears.low_band_classifier:
+            from britekit.core import util
+            from hawkears.heuristics.canada.low_band import LowBandHeuristics
+
+            handler = LowBandHeuristics(
+                self.cfg, self.class_mgr, self.occur_mgr, audio, util.get_device()
+            )
+        else:
+            handler = None
+        return _FrameMapCapture(self, handler)
+
+    def _update_frame_map(self, frame_map, recording_path):
+        if self.capture_frame_maps and self.check_occurrence:
+            # Let HawkEars decide which classes to filter: run its filter on one
+            # frame of ones, then keep the changed classes that are not on the
+            # exclude list (those are filtered for rarity at this location/date)
+            n_classes = frame_map.shape[1]
+            probe = np.ones((1, n_classes), dtype=frame_map.dtype)
+            super()._update_frame_map(probe, recording_path)
+            included = np.array(
+                [
+                    self.class_mgr.class_info_by_index(i).include
+                    for i in range(n_classes)
+                ]
+            )
+            with self.frame_maps_lock:
+                self.occurrence_filtered[recording_path] = (probe[0] != 1) & included
+        return super()._update_frame_map(frame_map, recording_path)
+
+
+@contextmanager
+def _ignore_mps_stft_warning():
+    """Hide a PyTorch warning that torch.stft prints on Apple MPS devices
+
+    On MPS, torch.stft (called by torchaudio spectrogram transforms in britekit)
+    warns that "an output with one or more elements was resized". The warning
+    comes from PyTorch internals and does not affect results.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message="An output with one or more elements was resized",
+            category=UserWarning,
+        )
+        yield
+
+
+@contextmanager
+def _britekit_device(device):
+    """Select the device used by britekit during HawkEars inference
+
+    Analyzer does not take a device: britekit chooses one with
+    britekit.core.util.get_device(), which returns "cpu" if britekit's global
+    config sets misc.force_cpu, and otherwise CUDA, then MPS, then CPU. So the
+    only choices are "cpu" or the device britekit selects automatically.
+    """
+    if device is None:
+        yield
+        return
+
+    from britekit.core import util
+    from britekit.core.config_loader import get_config
+
+    bk_cfg = get_config()
+    previous = bk_cfg.misc.force_cpu
+    if str(device) == "cpu":
+        bk_cfg.misc.force_cpu = True
+    else:
+        bk_cfg.misc.force_cpu = False
+        auto_device = util.get_device()
+        if str(device) != auto_device:
+            bk_cfg.misc.force_cpu = previous
+            raise ValueError(
+                f"device={device!r} is not supported: HawkEars inference runs on "
+                f"'cpu' or on the device britekit selects automatically ({auto_device!r})."
+            )
+    try:
+        yield
+    finally:
+        bk_cfg.misc.force_cpu = previous
 
 
 @register_bmz_model
@@ -68,69 +193,31 @@ class HawkEars2:
         "eBird": "alt_codes",
     }
 
-    def _checkpoints_downloaded(self) -> bool:
-        """Check if HawkEars2 model checkpoints are downloaded in the cache directory
-
-        Args:
-            cache_dir: Path, path to cache directory. If None, uses default
-                cache directory for bioacoustics_model_zoo
-        Returns:
-            bool, True if checkpoints are downloaded, False otherwise
-        """
-        # Note: this hard-codes assumptions about the structure and names of ckpt folders.
-        # it matches HawkEars v2.2 and 2.3, but I have requested hawkears helper function
-        # to avoid this becoming stale in future versions:
-        # https://github.com/jhuus/HawkEars/issues/5
-        for ckpt_type in "ckpt", "ckpt-low-band":
-            ckpt_folder = Path(self.cache_dir) / "data" / ckpt_type
-            if not ckpt_folder.exists() or len(list(ckpt_folder.glob("*.ckpt"))) == 0:
-                return False
-        return True
-
-    @property
-    def _main_ckpts_dir(self) -> Path:
-        """Get the path to the main HawkEars2 model checkpoints directory
-
-        Returns:
-            Path, path to main HawkEars2 model checkpoints directory
-        """
-        return self.cache_dir / "data" / "ckpt"
-
-    @property
-    def _lowband_ckpts_dir(self) -> Path:
-        """Get the path to the low-band HawkEars2 model checkpoints directory
-
-        Returns:
-            Path, path to low-band HawkEars2 model checkpoints directory
-        """
-        return self.cache_dir / "data" / "ckpt-low-band"
-
     def __init__(self, cfg_path=None, force_redownload=False, cache_dir=None):
         """Initialize HawkEars2 with config file
 
-        NOTE: the exact version of HawkEars model (eg., 2.2.0) will match the
-        version of the installed hawkears package. Make sure you pip install the
-        package version matching the desired model version
-        (e.g., `pip install hawkears==2.2.0`).
+        NOTE: the HawkEars models used are the ones bundled with the installed
+        hawkears package version (requires hawkears>=2.3.0).
 
         NOTE: this implementation does not support training or generation of embeddings.
 
-        Downloads the HawkEars2 model checkpoints to the bioacoustics_model_zoo cache directory if needed,
-        and initializes the Analyzer with the config file. To use a custom config, create a copy of
-        the default config file and modify as needed: ``` from
-        bioacoustics_model_zoo.hawkears import HawkEars2 he2 =
-        HawkEars2(cfg_path="my_config.yaml") he2.save_config("my_config.yaml")
-        # save the current config to a file ```
+        Downloads the HawkEars2 model checkpoints to the bioacoustics_model_zoo
+        cache directory if needed, and loads the HawkEars config. To use a
+        custom config, save the current config, edit the file, and load it:
+        ```
+        from bioacoustics_model_zoo import HawkEars2
+        HawkEars2().save_config("my_config.yaml")
+        # edit my_config.yaml, then:
+        he2 = HawkEars2(cfg_path="my_config.yaml")
+        ```
 
         Args:
             cfg_path: str, path to config yaml file. If None, uses default config
-            force_redownload: bool, if True, forces re-download of model checkpoints
+            force_redownload: bool, if True, re-download model checkpoints even if
+                they are present and current
             cache_dir: str, path to cache directory. If None, uses default cache
                 directory for bioacoustics_model_zoo. Specifying a custom cache dir is
                 not recommended unless you need advanced control (e.g., multi-user server).
-
-        Methods:
-
         """
         try:
             import hawkears
@@ -148,14 +235,13 @@ class HawkEars2:
             cache_dir = get_model_cache_dir("hawkears2", self.version)
         self.cache_dir = Path(cache_dir)
 
-        # download checkpoints if needed or if force_redownload is True
-        # Note: just checks for >=1 ckpt of each type, may not be all available ckpts
-        # but since it downloada a zip then unpacks, this is decently robust
-        if force_redownload or not self._checkpoints_downloaded():
-            hawkears.core.initializer.initialize(cache_dir)
+        # install HawkEars resources and any missing or outdated model checkpoints
+        from hawkears.core.initializer import initialize, is_initialized
 
-        # initialize the Analyzer (ml model runner) with config file
-        # if cfg_path=None, uses default config file in package
+        if force_redownload or not is_initialized(self.cache_dir):
+            initialize(self.cache_dir, force=force_redownload)
+
+        # load config; if cfg_path=None, uses default config file in package
         self.cfg = hawkears.core.config_loader.get_config(
             cfg_path=cfg_path, data_root=Path(cache_dir)
         )
@@ -171,11 +257,15 @@ class HawkEars2:
     @property
     def classes(self):
         """return list of class names, matching the current label_field setting (common/alpha/scientific/eBird)"""
-        import hawkears
+        return self._class_names(self.cfg)
 
-        analyzer = hawkears.core.analyzer.Analyzer(self.cfg)
-        name_type = self.cfg.infer.label_field[:-1]  # remove trailing 's'
-        return [getattr(c, name_type) for c in analyzer.class_mgr.all_classes()]
+    @staticmethod
+    def _class_names(cfg):
+        """Class names in model output order, using cfg.infer.label_field"""
+        from hawkears.core.class_manager import ClassManager
+
+        name_type = cfg.infer.label_field[:-1]  # remove trailing 's'
+        return [getattr(c, name_type) for c in ClassManager(cfg).all_classes()]
 
     def set_class_name_type(
         self, name_type: Literal["common", "alpha", "scientific", "eBird"]
@@ -190,271 +280,449 @@ class HawkEars2:
         """
         self.cfg.infer.label_field = self._class_name_map[name_type]
 
+    @property
+    def frame_len(self):
+        """duration in seconds of one frame of predict_frames() output"""
+        return 1 / self.cfg.train.sed_fps
+
+    def _inference_cfg(
+        self,
+        include_lowband_classifier,
+        batch_size=None,
+        num_workers=None,
+        max_models=None,
+        class_names=None,
+    ):
+        """Copy self.cfg and apply per-call settings"""
+        cfg = deepcopy(self.cfg)
+        cfg.hawkears.low_band_classifier = include_lowband_classifier
+        if batch_size is not None:
+            # spectrograms per forward pass (britekit BaseModel.predict)
+            cfg.infer.block_size = batch_size
+        if num_workers is not None:
+            # Analyzer threads; each thread processes different recordings
+            cfg.infer.num_threads = max(1, num_workers)
+        if max_models is not None:
+            cfg.infer.max_models = max_models
+        if cfg.infer.max_models is None:
+            # Analyzer requires an integer to choose clip offsets; None means all models
+            cfg.infer.max_models = len(list(Path(cfg.misc.ckpt_folder).glob("*.ckpt")))
+        if class_names is not None:
+            cfg.infer.label_field = self._class_name_map[class_names]
+        return cfg
+
+    @staticmethod
+    def _validate_files(files):
+        """Return a list of audio file paths as str; accepts one path or a list"""
+        if isinstance(files, (str, Path)):
+            files = [files]
+        # Analyzer.run normalizes recording paths with str(Path(path))
+        files = [str(Path(f)) for f in files]
+        for f in files:
+            if Path(f).is_dir():
+                raise ValueError(f"Expected audio files, got a folder: {f}")
+            if not Path(f).is_file():
+                raise FileNotFoundError(f"Audio file not found: {f}")
+        return files
+
+    @staticmethod
+    def _set_location(cfg, region=None, lat=None, lon=None):
+        """Set location used for HawkEars occurrence (rarity) filtering"""
+        if region is not None:
+            cfg.hawkears.region = region
+        if lat is not None:
+            cfg.hawkears.latitude = lat
+        if lon is not None:
+            cfg.hawkears.longitude = lon
+
+    @staticmethod
+    def _check_region(analyzer, region):
+        """Raise ValueError if region is not in the HawkEars occurrence database"""
+        if region is None:
+            return
+        from hawkears.core.occurrence_manager import OccurrenceManager
+
+        om = OccurrenceManager(analyzer.cfg, analyzer.class_mgr, [])
+        if not om._region_has_data(region):
+            raise ValueError(
+                f"Region {region} is not included in HawkEars occurrence database "
+                "and cannot be used to filter detections."
+            )
+
+    @staticmethod
+    def _run_analyzer(analyzer, files, output_path, **kwargs):
+        """Run the Analyzer on an explicit list of audio files"""
+        # input_path only sets the root for output names and file lists
+        input_root = os.path.commonpath([str(Path(f).resolve().parent) for f in files])
+        return analyzer.run(
+            input_root,
+            output_path,
+            rtypes=[],
+            start_seconds=0,
+            recording_paths_override=files,
+            **kwargs,
+        )
+
+    def _run_frame_maps(
+        self,
+        files,
+        cfg,
+        heuristics,
+        progress_bar,
+        device,
+        date=None,
+        region=None,
+        lat=None,
+        lon=None,
+    ):
+        """Run the Analyzer and return (ordered recording paths, {path: frame map})
+
+        If a location is given, classes HawkEars filters out as rare for the
+        recording's location and date are set to NaN.
+        """
+        files = self._validate_files(files)
+        self._set_location(cfg, region, lat, lon)
+        analyzer = _BMZAnalyzer(cfg, heuristics=heuristics, capture_frame_maps=True)
+        self._check_region(analyzer, region)
+        with (
+            tempfile.TemporaryDirectory() as output_path,
+            _britekit_device(device),
+            _ignore_mps_stft_warning(),
+        ):
+            # rtypes=[]: no label files; output_path only receives a manifest
+            self._run_analyzer(
+                analyzer, files, output_path, date=date, quiet=not progress_bar
+            )
+
+        missing = [p for p in files if p not in analyzer.frame_maps]
+        if missing:
+            warnings.warn(
+                f"HawkEars produced no scores for {len(missing)} file(s), which are "
+                f"omitted from the output (failed to load or too short): {missing}"
+            )
+        frame_maps = analyzer.frame_maps
+        for path, filtered in analyzer.occurrence_filtered.items():
+            if path in frame_maps:
+                frame_maps[path][:, filtered] = np.nan
+        return files, frame_maps
+
     def label(
         self,
         files,
         threshold=None,
-        output_path=None,
-        num_threads=None,
+        num_workers=None,
+        batch_size=None,
         max_models=None,
         class_names=None,
         date=None,
         region=None,
         lat=None,
         lon=None,
-        recurse=True,
+        heuristics=True,
         include_lowband_classifier=True,
-        quiet=False,
+        device=None,
+        progress_bar=True,
     ):
-        """Generate time-bounded species labels across an audio file or folder of files
+        """Generate time-bounded species labels for audio files
 
-        Note: this function is a wrapper around HawkEars Analyzer.run() and includes all post-processing,
-        such as region and date based filtering and score hueristics.
-        By contrast, .predict() and .predict_frames() simply return the averaged outputs of ensembled models.
+        Runs the full HawkEars pipeline (Analyzer.run): ensemble frame scores,
+        heuristics, exclusion of classes on the exclude list, region and date
+        filtering, then conversion of frame scores to labels.
+        By contrast, predict() and predict_frames() return frame or clip scores
+        without applying the exclude list, and apply region/date filtering only
+        if a location is given.
 
-        Uses ensembled models on staggered clips to generate frame-level scores,
-        which are then aggregated to produce time-bounded species labels.
-
-        All settings from self.cfg unless over-ridden by arguments
+        All settings come from self.cfg unless overridden by arguments. Settings not
+        exposed in arguments can be modified directly in the configuration dictionary.
 
         Args:
-            file_or_folder: str or Path to audio file, or list of str/Path to audio files
-            threshold: float, minimum score threshold for a frame to be considered a positive detection
-                - scores below the threshold will result in nothing being returned for that species and time window
-            output_path: str or Path, path to folder where output files will be saved. If None, uses a temp folder
-            num_threads: int, number of threads to use for inference. If None, uses config
+            files: str or Path to an audio file, or a list of audio file paths
+            threshold: float, minimum score threshold for a frame to be
+                considered a positive detection
+                - scores below the threshold will result in nothing being
+                  returned for that species and time window
+            num_workers: int, number of threads; each thread loads its own copy
+                of the ensemble and processes different files. If None, uses config
+            batch_size: int, number of spectrograms per model forward pass. If None, uses config
             max_models: int, maximum number of models to use for inference. If None, uses config
-            class_names: str, one of "common", "alpha", "scientific", "eBird" to select which class names to use in output
-            date (str, optional): Date as YYYYMMDD, MMDD, or 'file'. Specifying 'file' extracts the date from the file name.
+            class_names: str, one of "common", "alpha", "scientific", "eBird" to
+                select which class names to use in output
+            date (str, optional): Date as YYYYMMDD, MMDD, or 'file'. Specifying
+                'file' extracts the date from the file name.
             region (str, optional): eBird region code, e.g. 'CA-AB' for Alberta. Use as an alternative to latitude/longitude.
                 - Note that only a subset of regions are supported by HawkEars occurrence db
-            lat (float, optional): Latitude.
-            lon (float, optional): Longitude.
-            recurse: bool, whether to recursively search subfolders for audio files
-            include_lowband_classifier: bool, whether to also use the low-band model for Ruffed Grouse and Spruce Grouse detection
-            quiet: bool, whether to suppress progress output
+            lat (float, optional): Latitude. Used for location-based species filtering from the HawkEars occurrence db.
+            lon (float, optional): Longitude. Used for location-based species filtering from the HawkEars occurrence db.
+            heuristics: bool, if True (default) apply score post-processing using the heuristics manager from the
+                config (CanadaHeuristicsManager by default). If False, apply only
+                the low-band classifier, if include_lowband_classifier is True
+            include_lowband_classifier: bool, whether to also use the low-band
+                model for Ruffed Grouse and Spruce Grouse detection
+            device: "cpu" or None, for the device britekit selects
+                automatically; britekit does not allow choosing another device
+            progress_bar: bool, whether to show a progress bar
+
+        Returns:
+            pd.DataFrame with columns file, start_time, end_time, class, score
         """
-        import hawkears
-
-        cfg = deepcopy(self.cfg)
-
-        # update analyzer config with user-specified settings:
-        cfg.hawkears.low_band_classifier = include_lowband_classifier
+        files = self._validate_files(files)
+        cfg = self._inference_cfg(
+            include_lowband_classifier,
+            batch_size=batch_size,
+            num_workers=num_workers,
+            max_models=max_models,
+            class_names=class_names,
+        )
         if threshold is not None:
             cfg.infer.min_score = threshold
-        if num_threads is not None:
-            cfg.infer.num_threads = num_threads
-        if max_models is not None:
-            cfg.infer.max_models = max_models
-        if class_names is not None:
-            cfg.infer.label_field = self._class_name_map[class_names]
-        if region is not None:
-            cfg.hawkears.region = region
-            # TODO: region is not filtering outputs
-        if lat is not None:
-            cfg.hawkears.latitude = lat
-        if lon is not None:
-            cfg.hawkears.longitude = lon
+        self._set_location(cfg, region, lat, lon)
 
-        # use temp file if output_path is None
-        if output_path is None:
-            import tempfile
+        analyzer = _BMZAnalyzer(cfg, heuristics=heuristics, capture_frame_maps=False)
+        self._check_region(analyzer, region)
 
-            output_path = tempfile.mkdtemp()
-
-        # note: simply modifying existing analyzer's cfg doesn't work well (eg changing .cfg.infer.label_field results in no outputs)
-        # so we create a fresh Analyzer at runtime with the desired cfg.
-        # todo: can pass class_list but only accepts common names. Could convert here.
-        analyzer = hawkears.core.analyzer.Analyzer(cfg)
-
-        if region is not None:
-            # check if this region is included in the occurrence db, if not raise error
-            from hawkears.core.occurrence_manager import OccurrenceManager
-
-            om = OccurrenceManager(analyzer.cfg, analyzer.class_mgr, [])
-            if not om._region_has_data(region):
-                raise ValueError(
-                    f"Region {region} is not included in HawkEars occurrence database and cannot be used to filter detections."
-                )
-        # analyzer saves outputs in self.result_dataframes
-        analyzer.run(
-            files,
-            output_path,
-            rtypes=[],
-            date=date,
-            start_seconds=0,
-            recurse=recurse,
-            top=False,
-            quiet=quiet,
-            return_results=True,
-            progress_callback=None,
-            cancellation_callback=None,
-        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            _britekit_device(device),
+            _ignore_mps_stft_warning(),
+        ):
+            # analyzer saves outputs in analyzer.result_dataframes
+            self._run_analyzer(
+                analyzer,
+                files,
+                tmp,
+                date=date,
+                quiet=not progress_bar,
+                return_results=True,
+            )
 
         # aggregate results from analyzer into output dataframe
+        columns = ["file", "start_time", "end_time", "class", "score"]
         all_results = []
         for f, df in analyzer.result_dataframes:
-            df["file"] = f  # copy full or relative path into df
-            df.rename(columns={"name": "class"}, inplace=True)
-            df = df[["file", "start_time", "end_time", "class", "score"]]
-            all_results.append(df)
-
+            df = df.rename(columns={"name": "class"})
+            df["file"] = str(f)
+            all_results.append(df[columns])
+        if not all_results:
+            return pd.DataFrame(columns=columns)
         return pd.concat(all_results, ignore_index=True)
-
-    def _get_predictors(self, device=None, include_lowband_classifier=True):
-        """Initialize and return the main and low-band britekit predictor objects
-
-        Args:
-            device: str, device to use for inference (e.g., "cpu", "cuda:0", "mps").
-                - if None, auto-selects GPU when available
-            include_lowband_classifier: bool, whether to also initialize the low-band predictor for Ruffed Grouse and Spruce Grouse detection
-
-        Returns:
-            predictor: britekit.Predictor, main HawkEars2 predictor
-            lowband_predictor: britekit.Predictor, low-band predictor for Ruffed Grouse and Spruce Grouse detection
-                (None if include_lowband_classifier is False)
-            class_replacement_map: dict, mapping from low-band model class indices to main model class indices for Ruffed Grouse and Spruce Grouse
-                (None if include_lowband_classifier is False)
-        """
-        import britekit
-
-        predictor = britekit.Predictor(
-            self._main_ckpts_dir, device=device, cfg=self.cfg
-        )
-        predictor.cfg = deepcopy(self.cfg)
-
-        if include_lowband_classifier:
-            lowband_predictor = britekit.Predictor(
-                self._lowband_ckpts_dir, device=device, cfg=self.cfg
-            )
-            lowband_predictor.cfg = deepcopy(self.cfg)
-            lowband_predictor.cfg.infer.label_field = "names"
-            # specify class indices to replace with lowband scores
-            # maps lowband model's class idx to main models (self.classes) idx
-            class_replacement_map = {
-                lowband_idx: self.classes.index(c)
-                for lowband_idx, c in enumerate(lowband_predictor.class_names)
-                if not c in ["Other", "Speech"]
-            }
-        else:
-            lowband_predictor = None
-            class_replacement_map = None
-
-        return predictor, lowband_predictor, class_replacement_map
-
-    def predict(self, files, include_lowband_classifier=True, device=None):
-        """Generate scores for each class on fixed-length clips across all audio
-
-        Does not apply date/location filtering or heuristics (use label() for full HawkEars post-processing)
-
-        Args:
-            audio_paths: str or Path to audio file, or list of str/Path to audio
-            include_lowband_classifier: bool, whether to also use the low-band model for Ruffed Grouse and Spruce Grouse detection
-            device: str, device to use for inference (e.g., "cpu", "cuda:0", "mps"). If None, auto-selects GPU when available
-
-        Returns:
-            pd.DataFrame with one row per clip and a multi-index of file, start_time, end_time and columns for each class with prediction scores
-        """
-        if isinstance(files, (str, Path)):
-            files = [files]
-
-        # initialize predictor and low_band predictor
-        predictor, lowband_predictor, class_replacement_map = self._get_predictors(
-            device=device, include_lowband_classifier=include_lowband_classifier
-        )
-
-        aggregated_scores = []
-        for f in files:
-            # run all ensembled models on the same clips, getting clip-level
-            # scores averaged across the ensemble
-            clip_scores, _, starts = predictor.get_recording_scores(f)
-            start_times = np.array(starts)
-            end_times = start_times + predictor.cfg.audio.spec_duration
-
-            # if lowband model is enabled, update the clip scores for Ruffed Grouse and Spruce Grouse
-            # (specifically, all classes except "Other" and "Speech")
-            if include_lowband_classifier:
-                # this method performs traditional segment-level (3s clip) inference
-                low_band_scores, _, _ = lowband_predictor.get_recording_scores(f)
-                # update main scores: use the max clip-wise max score for classes in low-band model
-                num_clips = min(clip_scores.shape[0], low_band_scores.shape[0])
-                for lowband_cls_idx, main_cls_idx in class_replacement_map.items():
-                    low_band_cls_scores = low_band_scores[:num_clips, lowband_cls_idx]
-                    clip_scores[:num_clips, main_cls_idx] = np.maximum(
-                        clip_scores[:num_clips, main_cls_idx], low_band_cls_scores
-                    )
-
-            # place scores in a dataframe with multi-index of file, start_time, end_time
-            df = pd.DataFrame(clip_scores, columns=predictor.class_names)
-            df.index = pd.MultiIndex.from_frame(
-                pd.DataFrame(
-                    {"file": f, "start_time": start_times, "end_time": end_times}
-                )
-            )
-            aggregated_scores.append(df)
-        return pd.concat(aggregated_scores)
-
-    @property
-    def frame_len(self):
-        return 1 / self.cfg.train.sed_fps
 
     def predict_frames(
         self,
         files,
+        batch_size=None,
+        num_workers=None,
+        max_models=None,
+        date=None,
+        region=None,
+        lat=None,
+        lon=None,
+        heuristics=False,
         include_lowband_classifier=True,
         device=None,
+        progress_bar=True,
     ):
-        """Generate frame-level species prediction scores
+        """Generate species scores on 0.25 s frames, as computed by HawkEars
 
-        Does not apply date/location filtering or heuristics (use label() for full HawkEars post-processing)
+        Runs HawkEars' Analyzer and returns each recording's frame scores
+        after heuristics. The exclude list is not applied. If a location is
+        given, classes HawkEars filters out as rare there have NaN scores.
+
+
+        All settings come from self.cfg unless overridden by arguments. Settings not
+        exposed in arguments can be modified directly in the configuration dictionary.
 
         Args:
-            audio_paths: str or Path to audio file, or list of str/Path to audio files
+            files: str or Path to an audio file, or a list of audio file paths
+            batch_size: int, number of spectrograms per model forward pass. If None, uses config
+            num_workers: int, number of threads; each thread loads its own copy
+                of the ensemble and processes different files. If None, uses config
+            max_models: int, maximum number of models to use for inference. If None, uses config
+            date (str, optional): Date as YYYYMMDD, MMDD, or 'file' (extract the
+                date from each file name). Used only with region or lat/lon.
+            region (str, optional): eBird region code, e.g. 'CA-AB' for Alberta,
+                as an alternative to lat/lon. Only a subset of regions are
+                supported by the HawkEars occurrence database.
+            lat (float, optional): Latitude, used with lon.
+            lon (float, optional): Longitude, used with lat.
+                If region or lat/lon is given, classes that HawkEars filters out
+                as rare for that location (and date, if given) have NaN scores.
+                By default no location filtering is applied.
+            heuristics: bool, if True apply the heuristics manager from the config
+                (CanadaHeuristicsManager by default). If False (default), apply
+                only the low-band classifier, if include_lowband_classifier is True
+            include_lowband_classifier: bool, whether to use the low-band model
+                for Ruffed Grouse and Spruce Grouse (max of the main and low-band scores)
+            device: None (automatic), "cpu", or the device britekit selects
+                automatically; britekit does not allow choosing another device
+            progress_bar: bool, whether to show a progress bar
 
         Returns:
-            pd.DataFrame with one row per (0.25-second) frame and a multi-index of
-            file, start_time, end_time and columns for each class with
-            prediction scores
+            pd.DataFrame with one row per frame, a multi-index of file,
+            start_time, end_time, and one column of scores per class
         """
-        if isinstance(files, (str, Path)):
-            files = [files]
-
-        # initialize predictor and low_band predictor
-        predictor, lowband_predictor, class_replacement_map = self._get_predictors(
-            device=device, include_lowband_classifier=include_lowband_classifier
+        cfg = self._inference_cfg(
+            include_lowband_classifier,
+            batch_size=batch_size,
+            num_workers=num_workers,
+            max_models=max_models,
         )
-
-        aggregated_scores = []
-        ensemble_offsets = get_start_time_offsets(
-            len(predictor.models), predictor.cfg.audio.spec_duration
+        paths, frame_maps = self._run_frame_maps(
+            files,
+            cfg,
+            heuristics,
+            progress_bar,
+            device,
+            date=date,
+            region=region,
+            lat=lat,
+            lon=lon,
         )
+        class_names = self._class_names(cfg)
+        frame_len = 1 / cfg.train.sed_fps
 
-        for f in files:
-            # run all ensembled models on staggered clips, getting frame-level
-            # scores averaged across the ensemble
-            frame_map = predictor.get_overlapping_scores(
-                f, initial_start_times=ensemble_offsets
+        dfs = []
+        for path in paths:
+            if path not in frame_maps:
+                continue
+            frame_map = frame_maps[path]
+            start_times = np.arange(frame_map.shape[0]) * frame_len
+            index = pd.MultiIndex.from_arrays(
+                [[path] * len(start_times), start_times, start_times + frame_len],
+                names=["file", "start_time", "end_time"],
             )
-            start_times = np.arange(0, frame_map.shape[0]) * self.frame_len
-            end_times = start_times + self.frame_len
+            dfs.append(pd.DataFrame(frame_map, index=index, columns=class_names))
+        return self._concat(dfs, class_names)
 
-            # if lowband model is enabled, update the clip scores for Ruffed Grouse and Spruce Grouse
-            if include_lowband_classifier:
-                _, low_band_frames, _ = lowband_predictor.get_recording_scores(f)
-                # update main scores: use the max clip-wise max score for low-band model classes
-                num_frames = min(frame_map.shape[0], low_band_frames.shape[0])
-                for lowband_cls_idx, main_cls_idx in class_replacement_map.items():
-                    low_band_cls_frames = low_band_frames[:num_frames, lowband_cls_idx]
-                    frame_map[:num_frames, main_cls_idx] = np.maximum(
-                        frame_map[:num_frames, main_cls_idx], low_band_cls_frames
-                    )
+    def predict(
+        self,
+        files,
+        batch_size=None,
+        num_workers=None,
+        clip_overlap=None,
+        overlap_fraction=None,
+        clip_step=None,
+        final_clip="extend",
+        max_models=None,
+        date=None,
+        region=None,
+        lat=None,
+        lon=None,
+        heuristics=False,
+        include_lowband_classifier=True,
+        device=None,
+        progress_bar=True,
+    ):
+        """Generate species scores on fixed-length clips across all audio
 
-            # place scores in a dataframe with multi-index of file, start_time, end_time
-            df = pd.DataFrame(frame_map, columns=predictor.class_names)
-            df.index = pd.MultiIndex.from_frame(
-                pd.DataFrame(
-                    {"file": f, "start_time": start_times, "end_time": end_times}
+        Each clip's score for a class is the maximum of that class's HawkEars
+        frame scores (see predict_frames()) within the clip. HawkEars computes
+        frame scores by averaging staggered clips from each ensembled model, so
+        clip scores do not depend on how the audio is divided into clips here.
+
+        Clips are cfg.audio.spec_duration (3 s) long. The exclude list is not
+        applied. If a location is given, classes HawkEars filters out as rare
+        there have NaN scores.
+
+
+        All settings come from self.cfg unless overridden by arguments. Settings not
+        exposed in arguments can be modified directly in the configuration dictionary.
+
+        Args:
+            files: str or Path to an audio file, or a list of audio file paths
+            batch_size: int, number of spectrograms per model forward pass. If None, uses config
+            num_workers: int, number of threads; each thread loads its own copy
+                of the ensemble and processes different files. If None, uses config
+            clip_overlap, overlap_fraction, clip_step, final_clip: control how
+                audio is divided into clips, as in
+                opensoundscape.SpectrogramClassifier.predict(). Default: no
+                overlap, and the final clip is extended past the end of the audio
+            max_models: int, maximum number of models to use for inference. If None, uses config
+            date (str, optional): Date as YYYYMMDD, MMDD, or 'file' (extract the
+                date from each file name). Used only with region or lat/lon.
+            region (str, optional): eBird region code, e.g. 'CA-AB' for Alberta,
+                as an alternative to lat/lon. Only a subset of regions are
+                supported by the HawkEars occurrence database.
+            lat (float, optional): Latitude, used with lon.
+            lon (float, optional): Longitude, used with lat.
+                If region or lat/lon is given, classes that HawkEars filters out
+                as rare for that location (and date, if given) have NaN scores.
+                By default no location filtering is applied.
+            heuristics: bool, if True apply the heuristics manager from the config
+                (CanadaHeuristicsManager by default). If False (default), apply
+                only the low-band classifier, if include_lowband_classifier is True
+            include_lowband_classifier: bool, whether to use the low-band model
+                for Ruffed Grouse and Spruce Grouse (max of the main and low-band scores)
+            device: None (automatic), "cpu", or the device britekit selects
+                automatically; britekit does not allow choosing another device
+            progress_bar: bool, whether to show a progress bar
+
+        Returns:
+            pd.DataFrame with one row per clip, a multi-index of file,
+            start_time, end_time, and one column of scores per class
+        """
+        import librosa
+
+        cfg = self._inference_cfg(
+            include_lowband_classifier,
+            batch_size=batch_size,
+            num_workers=num_workers,
+            max_models=max_models,
+        )
+        paths, frame_maps = self._run_frame_maps(
+            files,
+            cfg,
+            heuristics,
+            progress_bar,
+            device,
+            date=date,
+            region=region,
+            lat=lat,
+            lon=lon,
+        )
+        class_names = self._class_names(cfg)
+        fps = cfg.train.sed_fps
+
+        dfs = []
+        for path in paths:
+            if path not in frame_maps:
+                continue
+            frame_map = frame_maps[path]
+            clip_times = generate_clip_times_df(
+                full_duration=librosa.get_duration(path=path),
+                clip_duration=cfg.audio.spec_duration,
+                clip_overlap=clip_overlap,
+                overlap_fraction=overlap_fraction,
+                clip_step=clip_step,
+                final_clip=final_clip,
+            )
+            starts = clip_times["start_time"].to_numpy()
+            ends = clip_times["end_time"].to_numpy()
+            # frame i covers [i / fps, (i + 1) / fps)
+            first = np.floor(starts * fps + 1e-6).astype(int)
+            last = np.ceil(ends * fps - 1e-6).astype(int)
+            keep = (first < frame_map.shape[0]) & (last > first)
+            scores = (
+                np.stack(
+                    [
+                        frame_map[f:l].max(axis=0)
+                        for f, l in zip(first[keep], last[keep])
+                    ]
                 )
+                if keep.any()
+                else np.zeros((0, len(class_names)), dtype=np.float32)
             )
-            aggregated_scores.append(df)
-        return pd.concat(aggregated_scores)
+            index = pd.MultiIndex.from_arrays(
+                [[path] * int(keep.sum()), starts[keep], ends[keep]],
+                names=["file", "start_time", "end_time"],
+            )
+            dfs.append(pd.DataFrame(scores, index=index, columns=class_names))
+        return self._concat(dfs, class_names)
+
+    @staticmethod
+    def _concat(dfs, class_names):
+        if dfs:
+            return pd.concat(dfs)
+        index = pd.MultiIndex.from_arrays(
+            [[], [], []], names=["file", "start_time", "end_time"]
+        )
+        return pd.DataFrame(columns=class_names, index=index, dtype=np.float32)

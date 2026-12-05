@@ -9,7 +9,7 @@ Suggested Citation
 
 ### Option 1: Install from PyPI (Recommended)
 
-1. Create a python environment (3.10-3.13 supported) using conda or your preferred package manager:
+1. Create a python environment (3.11-3.13 supported) using conda or your preferred package manager:
 
 ```bash
 conda create -n bmz python=3.11
@@ -119,9 +119,9 @@ scores
 
 ### [HawkEars V2](https://github.com/jhuus/HawkEars)
 
-Install the HawkEars package, with version matching the _model_ version you wish to use
+Install the HawkEars package (version 2.3.0 or later)
 ```
-pip install hawkears==2.2.0
+pip install "hawkears>=2.3.0"
 ```
 
 Usage: 
@@ -144,19 +144,23 @@ m.label(
     date="0601", #MMDD or YYMMDD of date, for filtering
 )
 
-# create table of all 3s clip scores for all classes
-# no post-processing is applied: returns averaged class outputs across ensembled models
-# output matches other opensoundscape/bmz classifiers 
-m.predict(['test.wav'])
-
-# get scores on 0.25 second frames for all classes
-# no post-processing is applied: returns averaged class outputs across ensembled models
+# get scores on 0.25 second frames for all classes, as computed by HawkEars
+# (ensemble average, plus the low-band classifier for Ruffed and Spruce Grouse)
+# pass heuristics=True to apply HawkEars score heuristics
 m.predict_frames(['test.wav'])
+
+# optional location/date filtering (same arguments as label()):
+# species HawkEars considers rare for the location and date get NaN scores
+m.predict_frames(['test.wav'], region="CA-ON", date="0601")
+
+# create table of 3s clip scores for all classes: max of the frame scores in each clip
+# output matches other opensoundscape/bmz classifiers
+m.predict(['test.wav'], num_workers=1, batch_size=64)
 
 # note that in general, you can also initialize the file with a config file with customization of inference parameters (see documentation on HawkEars repo)
 ```
 
-> Note: the model version always matches the version of the installed HawkEars version! For instance, if you need to use HawkEars v2.2.0 models, run `pip install hawkears==2.2.0`.
+> Note: the models used are the ones bundled with the installed HawkEars package version.
 
 > Note: training and embedding are not supported by this implementation of HawkEars v2.x
 
