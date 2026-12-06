@@ -11,6 +11,20 @@ from opensoundscape.ml.shallow_classifier import MLPClassifier
 from opensoundscape.preprocess.preprocessors import AudioAugmentationPreprocessor
 
 
+def _mlp_hidden_layer_sizes(state_dict):
+    """recover MLPClassifier hidden_layer_sizes from its state dict
+
+    MLPClassifier names its hidden layers hidden_layers.layer_0, layer_1, ...;
+    each Linear weight has shape (out_features, in_features)
+    """
+    sizes = []
+    i = 0
+    while f"hidden_layers.layer_{i}.weight" in state_dict:
+        sizes.append(state_dict[f"hidden_layers.layer_{i}.weight"].shape[0])
+        i += 1
+    return tuple(sizes)
+
+
 class TensorFlowModelWithPytorchClassifier(CNN):
     def __init__(self, embedding_size, classes, sample_duration, sample_rate):
         """base class for TensorFlow models with trainable pytorch classifier head
@@ -277,12 +291,12 @@ class TensorFlowModelWithPytorchClassifier(CNN):
 
         if isinstance(model_dict, dict):
             # load up the weights and instantiate from dictionary keys
-            # includes preprocessing parameters and settings
-            # assumes that model_dict["architecture"] is a tuple of args for __init__
-            # of the MLPClassifier class (which will be true if model was saved with BirdNET_V2.save()
-            # and MLPClassifier was used to create the model.network)
+            # model.save() enforces that .network is an MLPClassifier. The saved
+            # "architecture" entry is not informative (opensoundscape stores the
+            # network's constructor_name, or "unknown"), so recover the hidden
+            # layer sizes from the shapes of the saved hidden layer weights
             model = cls(**kwargs)
-            hidden_layer_sizes = model_dict["architecture"][2]
+            hidden_layer_sizes = _mlp_hidden_layer_sizes(model_dict["weights"])
             model.initialize_custom_classifier(
                 hidden_layer_sizes=hidden_layer_sizes, classes=model_dict["classes"]
             )
