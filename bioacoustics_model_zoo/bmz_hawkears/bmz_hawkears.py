@@ -100,7 +100,7 @@ class HawkEarsSpec(BaseAction):
             min_audio_freq = self.cfg.audio.low_band_min_audio_freq
             max_audio_freq = self.cfg.audio.low_band_max_audio_freq
             spec_height = self.cfg.audio.low_band_spec_height
-            mel_scale = self.cfg.audio.low_band_mel_scale
+            mel_scale = self.cfg.audio.low_band_scale == "mel"
         else:
             min_audio_freq = self.cfg.audio.min_audio_freq
             max_audio_freq = self.cfg.audio.max_audio_freq
