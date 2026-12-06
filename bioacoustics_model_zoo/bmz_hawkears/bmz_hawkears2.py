@@ -152,29 +152,62 @@ def _britekit_device(device):
     """Select the device used by britekit during HawkEars inference
 
     Analyzer does not take a device: britekit chooses one with
-    britekit.core.util.get_device(), which returns "cpu" if britekit's global
-    config sets misc.force_cpu, and otherwise CUDA, then MPS, then CPU. So the
-    only choices are "cpu" or the device britekit selects automatically.
-    """
-    if device is None:
-        yield
-        return
+    britekit.core.util.get_device(), which reads misc.device from britekit's
+    global config (not from the HawkEars cfg passed to Analyzer). This sets the
+    global misc.device for the duration of the context, then restores it.
 
-    from britekit.core import util
+    Args:
+        device: str or torch.device (e.g. "cpu", "mps", "cuda:1"), or None to
+            select a device as other bioacoustics_model_zoo / OpenSoundscape
+            models do (CUDA, then MPS, then CPU)
+    """
     from britekit.core.config_loader import get_config
+    from opensoundscape.ml.cnn import _gpu_if_available
+
+    if device is None:
+        device = _gpu_if_available()
+    device = str(device)
 
     bk_cfg = get_config()
+    if "device" not in bk_cfg.misc:
+        # TODO: remove this fallback once the hawkears2 extra requires a hawkears
+        # version that depends on britekit>=2.0 (which added misc.device).
+        # britekit<2.0 has only misc.force_cpu, so the only choices are "cpu"
+        # or the device britekit selects automatically.
+        with _britekit_force_cpu_device(bk_cfg, device):
+            yield
+        return
+
+    previous = bk_cfg.misc.device
+    bk_cfg.misc.device = device
+    try:
+        yield
+    finally:
+        bk_cfg.misc.device = previous
+
+
+@contextmanager
+def _britekit_force_cpu_device(bk_cfg, device):
+    """Device selection for britekit<2.0, which has misc.force_cpu but not misc.device
+
+    TODO: remove along with the fallback in _britekit_device
+    """
+    from britekit.core import util
+
     previous = bk_cfg.misc.force_cpu
-    if str(device) == "cpu":
+    if device == "cpu":
         bk_cfg.misc.force_cpu = True
     else:
         bk_cfg.misc.force_cpu = False
         auto_device = util.get_device()
-        if str(device) != auto_device:
+        # treat e.g. "cuda:0" as matching britekit's "cuda"
+        if device not in (auto_device, f"{auto_device}:0"):
             bk_cfg.misc.force_cpu = previous
             raise ValueError(
-                f"device={device!r} is not supported: HawkEars inference runs on "
-                f"'cpu' or on the device britekit selects automatically ({auto_device!r})."
+                f"device={device!r} is not supported with britekit<2.0: HawkEars "
+                f"inference runs on 'cpu' or on the device britekit selects "
+                f"automatically ({auto_device!r}). Upgrade britekit to choose "
+                "another device."
             )
     try:
         yield
@@ -386,7 +419,7 @@ class HawkEars2:
         self._check_region(analyzer, region)
         with (
             tempfile.TemporaryDirectory() as output_path,
-            _britekit_device(device),
+            _britekit_device(cfg.misc.get("device") if device is None else device),
             _ignore_mps_stft_warning(),
         ):
             # rtypes=[]: no label files; output_path only receives a manifest
@@ -458,8 +491,10 @@ class HawkEars2:
                 the low-band classifier, if include_lowband_classifier is True
             include_lowband_classifier: bool, whether to also use the low-band
                 model for Ruffed Grouse and Spruce Grouse detection
-            device: "cpu" or None, for the device britekit selects
-                automatically; britekit does not allow choosing another device
+            device: str or torch.device for inference, e.g. "cpu", "mps",
+                "cuda", or "cuda:1". If None, uses cfg.misc.device; if that is
+                also None, selects CUDA, then MPS, then CPU, as other
+                bioacoustics_model_zoo models do
             progress_bar: bool, whether to show a progress bar
 
         Returns:
@@ -482,7 +517,7 @@ class HawkEars2:
 
         with (
             tempfile.TemporaryDirectory() as tmp,
-            _britekit_device(device),
+            _britekit_device(cfg.misc.get("device") if device is None else device),
             _ignore_mps_stft_warning(),
         ):
             # analyzer saves outputs in analyzer.result_dataframes
@@ -552,8 +587,10 @@ class HawkEars2:
                 only the low-band classifier, if include_lowband_classifier is True
             include_lowband_classifier: bool, whether to use the low-band model
                 for Ruffed Grouse and Spruce Grouse (max of the main and low-band scores)
-            device: None (automatic), "cpu", or the device britekit selects
-                automatically; britekit does not allow choosing another device
+            device: str or torch.device for inference, e.g. "cpu", "mps",
+                "cuda", or "cuda:1". If None, uses cfg.misc.device; if that is
+                also None, selects CUDA, then MPS, then CPU, as other
+                bioacoustics_model_zoo models do
             progress_bar: bool, whether to show a progress bar
 
         Returns:
@@ -652,8 +689,10 @@ class HawkEars2:
                 only the low-band classifier, if include_lowband_classifier is True
             include_lowband_classifier: bool, whether to use the low-band model
                 for Ruffed Grouse and Spruce Grouse (max of the main and low-band scores)
-            device: None (automatic), "cpu", or the device britekit selects
-                automatically; britekit does not allow choosing another device
+            device: str or torch.device for inference, e.g. "cpu", "mps",
+                "cuda", or "cuda:1". If None, uses cfg.misc.device; if that is
+                also None, selects CUDA, then MPS, then CPU, as other
+                bioacoustics_model_zoo models do
             progress_bar: bool, whether to show a progress bar
 
         Returns:
