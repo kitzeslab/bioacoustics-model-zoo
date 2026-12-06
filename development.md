@@ -1,3 +1,4 @@
+
 # Development guide
 
 ## Set up a development environment
@@ -42,12 +43,27 @@ uv run black --check .    # check only
 ## Run tests
 
 ```bash
-uv run pytest                      # all tests
-uv run pytest tests/test_birdnet.py   # one model
-uv run pytest -m "not slow"        # skip slow full-model tests
+uv run pytest                          # all tests
+uv run pytest tests/test_birdnet.py    # one model
+uv run pytest -m "not slow"            # skip slow full-model tests
+uv run pytest parity_tests -v          # compare BMZ model outputs to originals
 ```
 
 Tests for a model are skipped automatically when its optional dependencies are not installed, so install the relevant extras to actually exercise a model. Slow tests are marked with `@pytest.mark.slow`.
+
+## Adding a model
+When adding a model to the bioacoustics model zoo (BMZ), 
+
+1. Check that the model has an open source license the permits distribution under MIT license. Note that the GPL license may not allow this: it prohibits distributionas part of a product that is not GPL. 
+2. Add the model checkpoint to HuggingFace Hub for easy download and caching from the BMZ. Other download sources are permitted but must provide a stablility guarantee (e.g., don't download a google drive file).
+2. Implement a class in the BMZ for the model. Adhere to API conventions from existing classes, e.g. the predict() and embed() apis for classifiers. For PyTorch classifiers, typically subclass opensoundscape.SpectrogramClassifier. For TensorFlow models, typically subclass bmz.tensorflow_wrapper.TensorFlowModelWithPytorchClassifier. For ONNX models, typically subclass opensoundscape.ONNXModel. Often, when subclassing one of these, you only need to write an `__init__` method, `batch_forward` method, and `_check_or_get_default_embedding_layer`. The init function should download a VERSIONED checkpoint and cache it, either using default HuggingFace caching or the BMZ's dedicated caching mechanism. See existing classes for guidance. Write a docstring that acknowledges the authors and citation of the model, and its license. All methods require docstrings with descriptions, per-argument definitions, and a descriptive list of returns. Wrap the class with @register_bmz_model so that it is listed in the registry. 
+3. Write a test checking that the implementation reproduces results from the original source implementation to adequate numerical agreement (this may be a judgement call). These are a one-time test rather than part of the CI test suite that is run frequently. 
+4. Write continuous integration tests for the pytest test suite that ensure the model is behaving correctly. 
+4. Add a brief example model usage and short description to the README.md "Model List" section. 
+
+## Verifying model behavior
+A dedicated set of tests should verify that an ingested model matches the behavior of the original implementation. These tests are placed in parity_tests/ and run separately from the main test suite (see parity_tests/README.md for details). 
+
 
 ## Release procedure
 

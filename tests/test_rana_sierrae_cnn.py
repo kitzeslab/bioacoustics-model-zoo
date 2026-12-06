@@ -52,7 +52,14 @@ def test_rana_sierrae_cnn_embed(model):
     assert len(embeddings) > 0
 
 
-def test_rana_sierrae_cnn_train(model, train_df):
+def test_rana_sierrae_cnn_train(model, train_df, tmp_path):
     """Test Rana Sierrae CNN training method."""
     model.freeze_feature_extractor()
-    model.train(train_df, epochs=2)
+    model.train(
+        train_df,
+        steps=2,
+        batch_size=2,
+        save_path=tmp_path,
+        invalid_samples_log=tmp_path / "invalid_training_samples.log",
+        progress_bar=False,
+    )

@@ -1,5 +1,7 @@
 """Test suite for model functionality across all models."""
 
+import inspect
+
 import pytest
 import tempfile
 import shutil
@@ -9,6 +11,20 @@ import pandas as pd
 import numpy as np
 
 from bioacoustics_model_zoo import list_models
+
+
+def _requires_init_args(model_class):
+    """True if the model can't be constructed without arguments (e.g. SeparationModel's checkpoint)"""
+    try:
+        params = inspect.signature(model_class.__init__).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.default is inspect.Parameter.empty
+        and p.name != "self"
+        and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+        for p in params
+    )
 
 
 @pytest.fixture
@@ -40,6 +56,8 @@ class TestModelFunctionality:
         dependency_error_models = []
         
         for model_name, model_class in models.items():
+            if _requires_init_args(model_class):
+                continue  # can't be constructed without e.g. a checkpoint path
             try:
                 # Try to instantiate - this will fail for missing dependencies
                 model = model_class()
@@ -66,7 +84,7 @@ class TestModelFunctionality:
         print(f"Models with missing dependencies: {dependency_error_models}")
     
     @pytest.mark.parametrize("model_name", [
-        "BirdNET", "HawkEars", "BirdSetConvNeXT", "BirdSetEfficientNetB1", "RanaSierraeCNN"
+        "BirdNET_V2", "HawkEars", "BirdSetConvNeXT", "BirdSetEfficientNetB1", "RanaSierraeCNN"
     ])
     def test_model_predict_output_format(self, model_name, temp_cache_dir):
         """Test that model predict methods return properly formatted DataFrames."""
@@ -102,7 +120,7 @@ class TestModelFunctionality:
             pytest.skip(f"{model_name} failed to initialize: {e}")
     
     @pytest.mark.parametrize("model_name", [
-        "BirdNET", "HawkEars", "Perch", "YAMNet"
+        "BirdNET_V2", "HawkEars", "Perch", "YAMNet"
     ])
     def test_model_embed_output_format(self, model_name, temp_cache_dir):
         """Test that model embed methods return properly formatted DataFrames."""
@@ -147,7 +165,7 @@ class TestModelFunctionality:
         models = list_models()
         
         # Test with models that are likely to have cache_dir parameter
-        cache_supporting_models = ["BirdNET", "HawkEars", "BirdSetConvNeXT", "BirdSetEfficientNetB1"]
+        cache_supporting_models = ["BirdNET_V2", "HawkEars", "BirdSetConvNeXT", "BirdSetEfficientNetB1"]
         
         for model_name in cache_supporting_models:
             if model_name not in models:
@@ -254,9 +272,14 @@ class TestModelFunctionality:
                 with pytest.raises((FileNotFoundError, ValueError, Exception)):
                     model.predict(["nonexistent_file.wav"])
                 
-                # Test with empty list
-                with pytest.raises((ValueError, Exception)):
-                    model.predict([])
+                # Test with empty list: raising or returning an empty result are both acceptable
+                # (OpenSoundscape-based models return an empty DataFrame)
+                try:
+                    result = model.predict([])
+                except Exception:
+                    pass
+                else:
+                    assert len(result) == 0, f"{model_name} returned rows for empty input"
                     
             except ImportError:
                 # Expected for missing dependencies

@@ -30,7 +30,7 @@ class TestConditionalImports:
         
         # All models should be present in some form (either real or missing dependency)
         expected_models = [
-            "BirdNET", "Perch", "YAMNet", "SeparationModel",
+            "BirdNET_V2", "BirdNET_V3", "Perch", "YAMNet", "SeparationModel",
             "HawkEars", "HawkEars_Embedding", "HawkEars_Low_Band", "HawkEars_v010",
             "BirdSetConvNeXT", "BirdSetEfficientNetB1", "RanaSierraeCNN"
         ]
@@ -44,14 +44,15 @@ class TestConditionalImports:
         from bioacoustics_model_zoo import list_models
         
         models = list_models()
-        assert "BirdNET" in models
+        # the deprecated `BirdNET` alias is intentionally not registered
+        assert "BirdNET_V2" in models
         
         # Try to instantiate - it should either work or raise ImportError
         # this test currently fails with Mac if ai-edge-litert is > 1.3
         # and ai-edge-litert is no longer provided for < 2.0 on mac
         # see https://github.com/google-ai-edge/LiteRT/issues/2836 and 
         # https://github.com/google-ai-edge/LiteRT/issues/4385
-        BirdNETClass = models["BirdNET"]
+        BirdNETClass = models["BirdNET_V2"]
         try:
             model = BirdNETClass()
             assert hasattr(model, 'predict')  # Should have predict method if successful

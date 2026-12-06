@@ -41,7 +41,8 @@ def describe_models():
     for model in BMZ_MODEL_LIST:
         if model.__doc__ is not None:
             txt = model.__doc__.split("\n")[0]
-        elif model.__init__.__doc__ is not None:
+        elif model.__init__ is not object.__init__ and model.__init__.__doc__:
+            # skip object.__init__'s generic "Initialize self..." docstring
             txt = model.__init__.__doc__.split("\n")[0]
         else:
             txt = "no description"

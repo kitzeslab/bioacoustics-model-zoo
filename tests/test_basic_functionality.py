@@ -52,14 +52,16 @@ class TestBasicFunctionality:
         assert len(default_cache) > 0
         assert "bioacoustics_model_zoo" in default_cache
 
-        # Test setting custom cache dir
+        # Test setting custom cache dir; always restore the original so later
+        # tests don't download models into the test directory
         original = default_cache
         test_dir = Path("./tmp/test_cache").resolve()
-        bmz.set_default_cache_dir(test_dir)
-        assert bmz.get_default_cache_dir() == test_dir
-
-        # Reset to original
-        bmz.set_default_cache_dir(original)
+        try:
+            bmz.set_default_cache_dir(test_dir)
+            # set_default_cache_dir stores the resolved path as a str
+            assert bmz.get_default_cache_dir() == str(test_dir)
+        finally:
+            bmz.set_default_cache_dir(original)
         assert bmz.get_default_cache_dir() == original
 
     def test_model_instantiation_basic(self):

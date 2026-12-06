@@ -2,7 +2,7 @@
 
 import sys
 import types
-from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -83,11 +83,19 @@ class TestPerch2LiteRT:
         """Test Perch2LiteRT initialization with mocked LiteRT interpreter."""
         fake_modules, mock_interpreter_cls, _ = fake_litert_modules
 
-        with patch.dict(sys.modules, fake_modules):
-            model = Perch2LiteRT(model_path=str(fake_model_file), num_tflite_threads=2)
+        with (
+            patch.dict(sys.modules, fake_modules),
+            patch(
+                "huggingface_hub.hf_hub_download", return_value=str(fake_model_file)
+            ) as mock_download,
+        ):
+            model = Perch2LiteRT(num_tflite_threads=2)
 
+        mock_download.assert_called_once_with(
+            repo_id="justinchuby/Perch-onnx", filename="perch_v2.tflite"
+        )
         mock_interpreter_cls.assert_called_once_with(
-            model_path=str(Path(fake_model_file).resolve()),
+            model_path=str(fake_model_file),
             num_threads=2,
         )
         assert hasattr(model, "tf_model")
@@ -101,9 +109,13 @@ class TestPerch2LiteRT:
         """Test that batch_forward returns only requested targets and supports -1 key."""
         fake_modules, _, _ = fake_litert_modules
 
-        with patch.dict(sys.modules, fake_modules):
-            model = Perch2LiteRT(model_path=str(fake_model_file))
-            batch = np.zeros((1, 160000), dtype=np.float32)
+        with (
+            patch.dict(sys.modules, fake_modules),
+            patch("huggingface_hub.hf_hub_download", return_value=str(fake_model_file)),
+        ):
+            model = Perch2LiteRT()
+            # batch_forward takes AudioSample-like objects with .data.samples
+            batch = [SimpleNamespace(data=SimpleNamespace(samples=np.zeros(160000)))]
             outputs = model.batch_forward(batch, targets=("label", "embedding", -1))
 
         assert "label" in outputs
@@ -119,6 +131,6 @@ def test_litert_missing_dependency_error(fake_model_file):
     from bioacoustics_model_zoo.perch_v2_litert import Perch2LiteRT
 
     with pytest.raises(ModuleNotFoundError) as exc_info:
-        Perch2LiteRT(model_path=str(fake_model_file))
+        Perch2LiteRT()
 
     assert "ai-edge-litert" in str(exc_info.value).lower()

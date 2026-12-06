@@ -35,40 +35,39 @@ def fake_perch2_hub_assets(tmp_path):
 class TestPerch2:
     """Test Perch2 model functionality."""
 
-    @patch("tensorflow_hub.resolve")
-    @patch("tensorflow_hub.load")
+    @patch("tensorflow.saved_model.load")
+    @patch("kagglehub.model_download")
     def test_perch2_initialization(
-        self, mock_hub_load, mock_hub_resolve, fake_perch2_hub_assets
+        self, mock_download, mock_load, fake_perch2_hub_assets
     ):
-        """Test Perch2 initialization with mocked TF Hub model and local assets."""
+        """Test Perch2 initialization with mocked Kaggle download and local assets."""
         mock_tf_model = MagicMock()
-        mock_hub_load.return_value = mock_tf_model
-        mock_hub_resolve.return_value = str(fake_perch2_hub_assets)
+        mock_load.return_value = mock_tf_model
+        mock_download.return_value = str(fake_perch2_hub_assets)
 
         model = Perch2(device="cpu", version=1)
 
-        expected_path = (
-            "https://www.kaggle.com/models/google/bird-vocalization-classifier/"
-            "tensorFlow2/perch_v2_cpu/1"
+        mock_download.assert_called_once_with(
+            "google/bird-vocalization-classifier/tensorFlow2/perch_v2_cpu/1"
         )
-        mock_hub_load.assert_called_once_with(expected_path)
-        mock_hub_resolve.assert_called_once_with(expected_path)
+        mock_load.assert_called_once_with(str(fake_perch2_hub_assets))
 
         assert model.tf_model is mock_tf_model
-        assert model.device == "cpu"
+        # note: model.device is the torch device for the trainable classifier head;
+        # the CPU checkpoint choice is verified by the Kaggle handle above
         assert model.version == 1
         assert hasattr(model, "classes")
         assert len(model.classes) == 2
         assert hasattr(model, "preprocessor")
 
-    @patch("tensorflow_hub.resolve")
-    @patch("tensorflow_hub.load")
+    @patch("tensorflow.saved_model.load")
+    @patch("kagglehub.model_download")
     def test_perch2_core_methods_exist(
-        self, mock_hub_load, mock_hub_resolve, fake_perch2_hub_assets
+        self, mock_download, mock_load, fake_perch2_hub_assets
     ):
         """Test that Perch2 exposes core prediction/embedding interfaces."""
-        mock_hub_load.return_value = MagicMock()
-        mock_hub_resolve.return_value = str(fake_perch2_hub_assets)
+        mock_load.return_value = MagicMock()
+        mock_download.return_value = str(fake_perch2_hub_assets)
 
         model = Perch2(device="cpu", version=1)
 

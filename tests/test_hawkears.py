@@ -147,11 +147,18 @@ def test_hawkears_embed(model):
 
 
 @pytest.mark.skipif(SKIP_HAWKEARS, reason="HawkEars dependencies not available")
-def test_hawkears_train(model, train_df):
+def test_hawkears_train(model, train_df, tmp_path):
     """Test HawkEars training method."""
     model.change_classes(train_df.columns)
     model.freeze_feature_extractor()
-    model.train(train_df, epochs=2)
+    model.train(
+        train_df,
+        steps=2,
+        batch_size=2,
+        save_path=tmp_path,
+        invalid_samples_log=tmp_path / "invalid_training_samples.log",
+        progress_bar=False,
+    )
 
 
 @pytest.mark.skipif(HAS_HAWKEARS_DEPS, reason="Dependencies are available")
