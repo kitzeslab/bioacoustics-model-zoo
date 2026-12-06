@@ -40,11 +40,10 @@ class RanaSierraeCNN(_CNN):
             single_target=True,
             channels=3,
             sample_rate=None,
+            # bandpass spectrograms to 300-2000 Hz
+            # (opensoundscape >=0.13 only adds the bandpass action when a range is given)
+            bandpass_range=(300, 2000),
         )
-
-        # modify preprocessing of the CNN:
-        # bandpass spectrograms to 300-2000 Hz
-        self.preprocessor.pipeline.bandpass.set(min_f=300, max_f=2000)
 
         # use legacy interpolation mode
         if Version(opensoundscape.__version__) >= Version("0.13.0"):
@@ -60,7 +59,8 @@ class RanaSierraeCNN(_CNN):
         # modify augmentation routine parameters
         self.preprocessor.pipeline.frequency_mask.set(max_masks=5, max_width=0.1)
         self.preprocessor.pipeline.time_mask.set(max_masks=5, max_width=0.1)
-        self.preprocessor.pipeline.add_noise.set(std=0.01)
+        # note: the original training used add_noise(std=0.01), which has no
+        # equivalent in opensoundscape >=0.13; the default adaptive_random_noise is kept
 
         # decrease the learning rate from the default value
         self.optimizer_params["lr"] = 0.002
