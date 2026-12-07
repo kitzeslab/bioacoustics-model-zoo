@@ -60,6 +60,11 @@ try:
 except:
     batdetect2 = None
 
+try:
+    import safetensors
+except:
+    safetensors = None
+
 # import with leading underscore to hide from torch.hub.list()
 from opensoundscape import CNN as _CNN
 
@@ -267,6 +272,22 @@ from bioacoustics_model_zoo.rana_sierrae_cnn import RanaSierraeCNN
 from bioacoustics_model_zoo.perch_v2_onnx import Perch2ONNX
 from bioacoustics_model_zoo.birdnet_geomodel import BirdNETGeomodel
 from bioacoustics_model_zoo.birdnet import BirdNET_V3
+
+if safetensors is not None:
+    from bioacoustics_model_zoo import bird_mixit
+    from bioacoustics_model_zoo.bird_mixit import BirdMixIT
+else:
+
+    @register_bmz_model
+    class BirdMixIT:
+        """BirdMixIT dependency missing! try `pip install safetensors`"""
+
+        def __init__(self, *args, **kwargs):
+            raise ImportError(
+                "safetensors package is required to use this model and was not found in the environment. "
+                "Install with `pip install safetensors`"
+            )
+
 
 if batdetect2 is not None:
     from bioacoustics_model_zoo.bmz_bat_detect2 import BatDetect2

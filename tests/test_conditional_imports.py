@@ -32,7 +32,7 @@ class TestConditionalImports:
         expected_models = [
             "BirdNET_V2", "BirdNET_V3", "Perch", "YAMNet", "SeparationModel",
             "HawkEars", "HawkEars_Embedding", "HawkEars_Low_Band", "HawkEars_v010",
-            "BirdSetConvNeXT", "BirdSetEfficientNetB1", "RanaSierraeCNN"
+            "BirdSetConvNeXT", "BirdSetEfficientNetB1", "RanaSierraeCNN", "BirdMixIT"
         ]
         
         for model_name in expected_models:

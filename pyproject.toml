@@ -39,7 +39,8 @@ perch2 = ["tensorflow>=2.20.0", "tf-keras>=2.20.0", "kagglehub>=1.0.0"]
 birdnet = ["ai-edge-litert>=2.1.2"]
 hawkears = ["torch>=1.13.0", "torchvision>=0.14.0", "torchaudio>=0.13.0", "timm>=0.9.0", "opencv-python>=4.13.0"]
 birdset = ["torch>=1.13.0", "torchvision>=0.14.0", "torchaudio>=0.13.0", "transformers>=4.20.0"]
-pytorch = ["torch>=1.13.0", "torchvision>=0.14.0", "torchaudio>=0.13.0"]
+pytorch = ["torch>=1.13.0", "torchvision>=0.14.0", "torchaudio>=0.13.0", "safetensors>=0.4.0"]
+mixit = ["safetensors>=0.4.0"]
 hawkears2 = ["hawkears>=2.3.0"]
 all = [
     "tensorflow>=2.20.0",
@@ -53,6 +54,7 @@ all = [
     "opencv-python>=4.13.0",
     "transformers>=4.20.0",
     "hawkears>=2.3.0",
+    "safetensors>=0.4.0",
 ]
 
 [dependency-groups]

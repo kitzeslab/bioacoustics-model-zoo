@@ -26,6 +26,7 @@ package is missing is skipped.
 | `test_birdnet_v3_parity.py` | `BirdNET_V3` | [`birdnet`](https://github.com/birdnet-team/birdnet) (PyTorch backend) | `pip install birdnet` |
 | `test_perch_v2_parity.py` | `Perch2` | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) |
 | `test_hawkears2_parity.py` | `HawkEars2` | [`hawkears`](https://github.com/jhuus/HawkEars) `analyze()` | none beyond BMZ's `hawkears2` extra |
+| `test_bird_mixit_parity.py` | `BirdMixIT` | Google's bird MixIT TF checkpoints via BMZ `SeparationModel` | `tensorflow`, `safetensors`, and the TF checkpoints in `resources/bird_mixit_model_checkpoints/` (see module docstring) |
 
 Run all parity tests, or one model's:
 

@@ -544,11 +544,47 @@ Open-source PyTorch model trained on Xeno Canto (global bird species classificat
 
 Environment set up and examples: see BirdSet ConvNeXT, using `m=bmz.BirdSetEfficientNetB1()` 
 
+### [Bird MixIT (PyTorch)](https://github.com/matijama/bird-mixit-pytorch)
+
+Separate audio into 4 or 8 channels potentially representing separate sources (e.g. overlapping birds and background noise). The separated sources sum to the input.
+
+This is a PyTorch version of the bird MixIT model below (`SeparationModel`): it needs no TensorFlow and no manual checkpoint download, and its outputs match the TensorFlow model to float round-off. The network code is from the unofficial PyTorch port by [matijama](https://github.com/matijama/bird-mixit-pytorch), and the weights ([Hugging Face](https://huggingface.co/matijama/bird-mixit-pytorch)) are a format conversion of [Google's bird MixIT checkpoints](https://github.com/google-research/sound-separation/tree/master/models/bird_mixit) (Apache License 2.0).
+
+> Tom Denton, Scott Wisdom, John R. Hershey, "Improving Bird Classification with Unsupervised Sound Separation", Proc. IEEE International Conference on Audio, Speech, and Signal Processing (ICASSP), 2022.
+
+Additional required packages:
+
+`safetensors` (or `pip install bioacoustics-model-zoo[mixit]`)
+
+Example:
+
+```python
+import bioacoustics_model_zoo as bmz
+from opensoundscape import Audio
+
+# use num_sources=8 to separate into 8 channels
+model = bmz.BirdMixIT(num_sources=4)
+
+# separate opensoundscape Audio object into 4 channels (resampled to 22050 Hz)
+# note that it seems to work best on 5 second segments
+a = Audio.from_file('audio.mp3').trim(0, 5)
+separated = model.separate_audio(a)  # list of 4 Audio objects
+
+# or separate numpy arrays of 22050 Hz audio, optionally in batches of equal-length clips:
+sources = model.separate_waveform(a.resample(22050).samples)  # (4, num_samples)
+
+# save audio files for each separated channel:
+# saves audio files with extensions like _stem0.wav, _stem1.wav, etc
+model.load_separate_write('./temp.wav')
+```
+
+The model processes each input in one pass, and memory grows with its length (roughly 0.6 GB per 5 s of audio), so separate long recordings in clips rather than all at once. It is also compute-heavy (~180 GFLOPs per 5 s clip, compared with ~1 GFLOP for a typical CNN classifier), so a GPU is recommended for large datasets.
+
 ### [MixIT Bird SeparationModel](https://github.com/google-research/sound-separation/blob/master/models/bird_mixit/README.md)
 
 Separate audio into channels potentially representing separate sources.
 
-This particular model was trained on bird vocalization data. 
+This particular model was trained on bird vocalization data. See `BirdMixIT` above for a PyTorch version of the same model that does not require TensorFlow or a manual checkpoint download.
 
 Additional required packages:
 
