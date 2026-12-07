@@ -19,12 +19,16 @@ class BirdCODE(SpectrogramClassifier):
         Implementation Notes:
         - internally applies sigmoid to forward pass logits
         - when pooling frame scores to clips, uses tempered pooling with t=1.0 (=linear softmax pooling)
+        - resamples audio with librosa's "kaiser_best" (requires `resampy`), as ESP's datasets do
+        - never runs on MPS, which gives incorrect results: if no device is given and
+          MPS would be selected, uses CPU instead
 
         Required package installation:
         This model uses earthspecies/sound-event-detection, which is not currently on PyPi. Install directly
         from github with:
         `pip install git+https://github.com/earthspecies/sound-event-detection.git`
         or follow the repo instructions for installation with uv.
+        Also requires `resampy` (`pip install bioacoustics-model-zoo[birdcode]`).
 
         Args:
             version: str, optional, git revision to load. If None, loads the latest version.
@@ -37,7 +41,10 @@ class BirdCODE(SpectrogramClassifier):
                 - if not 'scientific', uses the `birdnames` package to convert class names, but note
                 that missing class names will become `None`!
         """
-        if device == "mps":
+
+        if device is not None and torch.device(device).type == "mps":
+            # mps giving incorrect numbers
+            # see https://github.com/earthspecies/sound-event-detection/pull/7
             raise ValueError(
                 "MPS inference is not currently working correctly (https://github.com/earthspecies/sound-event-detection/issues/3). Use cpu or cuda."
             )
@@ -69,6 +76,22 @@ class BirdCODE(SpectrogramClassifier):
             preprocessor_cls=AudioAugmentationPreprocessor,
             device=device,
         )
+        if torch.device(self.device).type == "mps":
+            # MPS is giving incorrect numbers, so fall back to CPU
+            # see https://github.com/earthspecies/sound-event-detection/pull/7
+            self.device = torch.device("cpu")
+            self.network.to(self.device)
+
+        # resample like ESP's datasets (alp_data), with librosa's kaiser_best
+        try:
+            import resampy  # noqa: F401, needed by librosa for kaiser_best
+        except ImportError as e:
+            raise ImportError(
+                "BirdCODE resamples audio with librosa's 'kaiser_best', which requires "
+                "`resampy`: pip install resampy"
+            ) from e
+        self.preprocessor.pipeline.load_audio.set(resample_type="kaiser_best")
+
         self.frame_rate = network.frame_rate
         self.frame_duration = 1 / self.frame_rate
         self._frame_start_ts = np.arange(0, self.sample_duration, self.frame_duration)

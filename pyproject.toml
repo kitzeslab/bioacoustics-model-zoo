@@ -42,6 +42,8 @@ birdset = ["torch>=1.13.0", "torchvision>=0.14.0", "torchaudio>=0.13.0", "transf
 pytorch = ["torch>=1.13.0", "torchvision>=0.14.0", "torchaudio>=0.13.0", "safetensors>=0.4.0"]
 mixit = ["safetensors>=0.4.0"]
 hawkears2 = ["hawkears>=2.3.0"]
+# BirdCODE also needs sound-event-detection, which is only on GitHub (see README)
+birdcode = ["resampy>=0.4.0"]
 all = [
     "tensorflow>=2.20.0",
     "tf-keras>=2.20.0",
@@ -55,6 +57,7 @@ all = [
     "transformers>=4.20.0",
     "hawkears>=2.3.0",
     "safetensors>=0.4.0",
+    "resampy>=0.4.0",
 ]
 
 [dependency-groups]

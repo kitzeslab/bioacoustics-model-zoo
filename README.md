@@ -319,10 +319,11 @@ Associated preprint on BioRxiv: https://www.biorxiv.org/content/10.64898/2026.07
 
 > Warning: The model is large, and you will likely need to use much smaller batch sizes than with most other bioacoustics models. EG Apple M1 Chip: max batch_size=4.
 
-Installation of required dependency:
+Installation of required dependencies:
 
 ```
 pip install git+https://github.com/earthspecies/sound-event-detection
+pip install bioacoustics-model-zoo[birdcode]  # adds resampy
 ```
 
 Usage:
