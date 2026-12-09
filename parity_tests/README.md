@@ -13,7 +13,8 @@ They are for developers. They are not part of CI. Run them by hand:
 
 The tests in `tests/` check that BMZ works. These tests check that it is
 correct: a model can run without errors and still differ from the original,
-for example by normalizing audio differently.
+for example by preprocessing audio differently 
+(spectrogram settings and audio normalization are common culprits).
 
 ## Running
 
@@ -27,7 +28,25 @@ package is missing is skipped.
 | `test_perch_v2_parity.py` | `Perch2` | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) |
 | `test_hawkears2_parity.py` | `HawkEars2` | [`hawkears`](https://github.com/jhuus/HawkEars) `analyze()` | none beyond BMZ's `hawkears2` extra |
 | `test_bird_mixit_parity.py` | `BirdMixIT` | Google's bird MixIT TF checkpoints via BMZ `SeparationModel` | `tensorflow`, `safetensors`, and the TF checkpoints in `resources/bird_mixit_model_checkpoints/` (see module docstring) |
+| `test_birdnet_v2_parity.py` | `BirdNET_V2` | [`birdnet`](https://github.com/birdnet-team/birdnet) (TFLite backend; what BirdNET-Analyzer 3.x runs) | `pip install birdnet` |
+| `test_perch_v1_parity.py` | `Perch` (versions 8 and 4) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) |
 | `test_birdcode_parity.py` | `BirdCODE` | [`sound_event_detection`](https://github.com/earthspecies/sound-event-detection) `FrameDetector.run()` | none beyond BMZ's BirdCODE requirement |
+
+### Models without a parity test yet
+
+In the order they will be done:
+
+| BMZ model | Planned upstream reference |
+|---|---|
+| `HawkEars`, `HawkEars_Low_Band`, `HawkEars_Embedding`, `HawkEars_v010` | [HawkEars1](https://github.com/jhuus/HawkEars1) repository code at the matching tag (`analyze.py` inference path) |
+| `Perch2LiteRT` | `perch_hoplite`, as for `Perch2` |
+| `BirdSetConvNeXT` | BirdSet's Hugging Face checkpoint and preprocessing |
+| `BirdSetEfficientNetB1` | BirdSet's Hugging Face checkpoint and preprocessing |
+| `BirdNETOccurrenceModel` | BirdNET-Analyzer meta (location) model |
+
+Also without a parity test, not yet scheduled: `BatDetect2`, `SeparationModel`,
+`YAMNet`, `HumpbackWhale`, `MultiSpeciesWhale`. `RanaSierraeCNN` needs none:
+the BMZ copy is its original release.
 
 Run all parity tests, or one model's:
 
@@ -51,9 +70,30 @@ test case:
 | `resampled_48k`, `resampled_44k1` | downsampling path |
 | `resampled_22k05` | upsampling path |
 | `dc_offset` | original plus a constant 0.02; exercises normalization and DC removal |
+| `short_0s2` | 0.2 s (from 0.8 s, the loudest part): shorter than any model's clip, so it is padded |
+| `silence` | 5 s of digital silence (all zeros) at 32 kHz |
+| `stereo` | 2 channels: the original, and the original at half amplitude delayed 0.25 s |
+| `clipped` | amplified so about 2% of samples clip at ±1, written as 16-bit PCM |
+| `nonstandard_37k` | resampled to 37 kHz, a rate no model uses |
 
-The derived files are written as 32-bit float WAV, so no quantization noise is
-added.
+The last five are the corner cases, listed in `conftest.CORNER_CASES`. Every
+parity test runs on them where they apply (`test_bird_mixit_parity.py` feeds
+waveforms, so stereo and sample rate don't apply there). The other derived
+files are written as 32-bit float WAV, so no quantization noise is added.
+
+## Score-difference report
+
+Each test passes its scores to `conftest.record_score_diffs`, and pytest prints
+a table at the end of the run with, for every model and recording, the max
+|BMZ − upstream| difference:
+
+- on the logit scale and on the sigmoid scale (whichever the model doesn't
+  output is computed from the other; for models that output probabilities,
+  logits come from probabilities clipped to [1e-7, 1 − 1e-7], so the
+  all-scores logit difference is dominated by scores near 0 and is noisy);
+- over all scores, and over the "positive" scores only (`pos`): those where
+  either side has logit > 0, i.e. sigmoid > 0.5, the scores a user acts on.
+  `NaN` means no score was positive.
 
 Each test module checks, where it applies:
 
@@ -95,8 +135,19 @@ numbers differ.
 
 Differences that are intentional are listed in each module's docstring, and
 the tests compare only what both implementations produce. For example,
-`Perch2` keeps the trailing partial clip (zero-padded), but `perch_hoplite`
+`Perch2` keeps the trailing partial clip (zero-padded on both sides), but `perch_hoplite`
 drops it, so only the shared clips are compared.
+
+Differences found so far (details and numbers in each module's docstring):
+
+| Model | Difference | Size | Status |
+|---|---|---|---|
+| `BirdNET_V2`, `BirdNET_V3` | Resampler: BMZ default soxr_hq per clip; upstream `birdnet` scipy FFT per 3 s segment | V2: up to 1.0 logit (0.17 on positive scores); V3: up to 0.08 sigmoid (0.04 on scores > 0.5) at 22.05 kHz | `resample_type="scipy"` reproduces upstream exactly; [BirdNET-Analyzer#1116](https://github.com/birdnet-team/BirdNET-Analyzer/issues/1116) |
+| `Perch`, `Perch2` | Files shorter than 5 s: `perch_hoplite` centers them in the window, BMZ padded at the end | 0.2 s file: v1 up to 9.2 logits (0.66 sigmoid, top class changes); v2 4.1 logits (0.69 sigmoid) | fixed: BMZ now centers short files and the final partial clip; identical |
+| `Perch`, `Perch2` | Stereo: `perch_hoplite` cannot process it (runs out of memory); BMZ mixes to mono | n/a | upstream limitation; tests give upstream the mono mix |
+| `Perch`, `Perch2` | Silence: `perch_hoplite` normalization leaves all-zero windows uninitialized | matched in our runs | upstream bug; not a BMZ issue |
+| `HawkEars2` | none (0.2 s file skipped by both) | 0 | |
+| `BirdCODE`, `BirdMixIT` | none beyond per-clip vs whole-file resampling (BirdCODE) | ≤ 2e-3 | |
 
 ## Adding a parity test
 
@@ -114,8 +165,10 @@ Create `test_<model>_parity.py` with:
 3. Module-scoped fixtures for the upstream and BMZ models, so each loads once.
 4. A `run_upstream(model, path)` helper that returns arrays in BMZ's layout:
    clips as rows, classes in BMZ's order.
-5. A `TOLERANCES` dict keyed by the `audio_files` keys, and a test
-   parametrized over it.
+5. A `TOLERANCES` dict keyed by the `audio_files` keys, including every key in
+   `conftest.CORNER_CASES`, and a test parametrized over it.
+6. A call to `record_score_diffs(...)` for each score comparison, so the
+   differences show up in the end-of-run table.
 
 Compare the rawest output both sides expose: logits rather than thresholded
 detections, and embeddings where available. Turn off post-processing such as

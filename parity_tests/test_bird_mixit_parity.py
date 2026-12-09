@@ -24,6 +24,9 @@ tests/data/birds_10s.wav:
     4 sources: max |diff| 3.6e-7, per-source SNR of TF output vs difference 86-105 dB
     8 sources: max |diff| 1.1e-6, per-source SNR 86-109 dB
 (peak output amplitude ~3e-2). Sources come out in the same order.
+Corner cases (4 / 8 sources): 0.2 s input 6e-7 / 1.6e-6; silence identical
+(all zeros); clipped input (output peak ~1.3) 2.3e-5 / 1.8e-5, i.e. the same
+relative error as the 5 s clip.
 """
 
 import os
@@ -59,6 +62,18 @@ ATOL = 1e-5
 # (start s, duration s): 5 s matches typical use; the others are not multiples of the hop
 SEGMENTS = {"5s": (0.0, 5.0), "odd_length": (2.0, 3.0 + 7 / 22050)}
 
+# corner cases (see conftest.CORNER_CASES), as 22.05 kHz waveforms; stereo and
+# sample rate do not apply because both models take the same mono waveform
+CORNER_WAVEFORMS = {
+    # 0.2 s from 0.8 s, the loudest part
+    "short_0s2": lambda w: w[int(0.8 * 22050) : int(1.0 * 22050)],
+    "silence": lambda w: np.zeros(5 * 22050, dtype=np.float32),
+    # amplified so that about 2% of samples clip at +/-1
+    "clipped": lambda w: np.clip(
+        w[: 5 * 22050] / np.percentile(np.abs(w), 98), -1.0, 1.0
+    ).astype(np.float32),
+}
+
 
 @pytest.fixture(scope="module")
 def waveform():
@@ -86,3 +101,18 @@ def test_separated_sources_match(models, waveform, segment):
 
     assert expected.shape == (n, len(x))
     assert_allclose_report(actual, expected, atol=ATOL, name=f"{n}-source {segment}")
+
+
+@pytest.mark.parametrize("case", list(CORNER_WAVEFORMS))
+def test_corner_cases_match(models, waveform, case):
+    n, tf_model, pt_model = models
+    x = CORNER_WAVEFORMS[case](waveform)
+
+    expected = tf_model.separate_waveform(x)
+    actual = pt_model.separate_waveform(x)
+
+    assert expected.shape == (n, len(x))
+    assert np.isfinite(actual).all(), f"{n}-source {case}: non-finite BMZ output"
+    # outputs scale with the input, so the clipped case gets a relative tolerance
+    atol = ATOL * max(1.0, float(np.abs(expected).max()) / 3e-2)
+    assert_allclose_report(actual, expected, atol=atol, name=f"{n}-source {case}")

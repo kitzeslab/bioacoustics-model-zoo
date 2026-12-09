@@ -34,6 +34,12 @@ opensoundscape 0.13.2, CPU, macOS arm64; scores are probabilities, max about
     native 32 kHz, dc_offset: frames 4e-6, clip scores 6e-8, embeddings 0
     48 / 44.1 kHz:            frames 8.6e-4, clip scores 3.5e-4, embeddings 1.0e-3
     22.05 kHz (upsample):     frames 2.2e-3, clip scores 1.0e-3, embeddings 1.1e-3
+    corner cases (conftest.CORNER_CASES; stereo given to upstream as the
+    channel mean, which FrameDetector.run needs):
+        0.2 s file, silence:  frames identical (the 0.2 s file has no full
+                              clip, so no clip scores or embeddings to compare)
+        stereo, clipped:      frames 1.4e-5, clip scores 6e-8
+        37 kHz:               frames 8.7e-4, clip scores 3.5e-4
 Top-5 classes per clip were identical in every case. The resampled cases differ
 only because BMZ resamples each clip and upstream the whole file, which changes
 the audio near clip edges. Before BMZ switched from OpenSoundscape's default
@@ -45,7 +51,12 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from conftest import assert_allclose_report, assert_same_top_k
+from conftest import (
+    CORNER_CASES,
+    assert_allclose_report,
+    assert_same_top_k,
+    record_score_diffs,
+)
 
 pytest.importorskip(
     "sound_event_detection",
@@ -63,7 +74,13 @@ TOLERANCES = {
     "resampled_48k": (2e-3, 1e-3, 2e-3),
     "resampled_44k1": (2e-3, 1e-3, 2e-3),
     "resampled_22k05": (5e-3, 2e-3, 2.5e-3),
+    "short_0s2": (1e-4, 1e-4, 1e-4),
+    "silence": (1e-4, 1e-4, 1e-4),
+    "stereo": (1e-4, 1e-4, 1e-4),
+    "clipped": (1e-4, 1e-4, 1e-4),
+    "nonstandard_37k": (2e-3, 1e-3, 2e-3),
 }
+assert set(CORNER_CASES) <= set(TOLERANCES)
 
 
 @pytest.fixture(scope="module")
@@ -95,12 +112,20 @@ def upstream_outputs(upstream_model, audio_files):
 
 
 def load_audio_32k(path):
-    """Whole file at 32 kHz, resampled the way ESP's datasets are"""
+    """Whole file at 32 kHz, resampled the way ESP's datasets are
+
+    FrameDetector.run takes mono audio; stereo files are mixed to mono by the
+    channel mean, as BMZ (OpenSoundscape) does.
+    """
     import librosa
 
     audio, sr = sf.read(path, dtype="float32")
+    if audio.ndim == 2:
+        audio = audio.mean(axis=1)
     if sr != 32000:
-        audio = librosa.resample(audio, orig_sr=sr, target_sr=32000, res_type="kaiser_best")
+        audio = librosa.resample(
+            audio, orig_sr=sr, target_sr=32000, res_type="kaiser_best"
+        )
     return audio.astype(np.float32)
 
 
@@ -115,9 +140,20 @@ def run_upstream(model, path):
     window_samples = int(model.window_duration * model.sample_rate)
     frames_per_window = int(model.window_duration * model.frame_rate)
     n_clips = len(audio) // window_samples
-    clip_frames = frames[: n_clips * frames_per_window].reshape(n_clips, frames_per_window, -1)
+    if n_clips == 0:  # shorter than one window: no full clip to compare
+        n_classes = frames.shape[1]
+        return {
+            "frames": frames,
+            "clip_scores": np.zeros((0, n_classes), dtype=np.float32),
+            "embeddings": np.zeros((0, model.encoder.output_dim), dtype=np.float32),
+        }
+    clip_frames = frames[: n_clips * frames_per_window].reshape(
+        n_clips, frames_per_window, -1
+    )
     clip_scores = tempered_pooling(
-        torch.from_numpy(clip_frames).float(), temperature=model.pooling_temperature, dim=1
+        torch.from_numpy(clip_frames).float(),
+        temperature=model.pooling_temperature,
+        dim=1,
     ).numpy()
     windows = audio[: n_clips * window_samples].reshape(n_clips, window_samples)
     with torch.no_grad():
@@ -136,9 +172,19 @@ def test_same_checkpoint_and_classes(upstream_model, bmz_model):
     # BMZ adds `embedding_layer` as an alias of the encoder, so its weights
     # appear twice in BMZ's state dict
     missing = set(up_state) - set(bmz_state)
-    extra = {k for k in set(bmz_state) - set(up_state) if not k.startswith("embedding_layer.")}
-    assert not missing and not extra, f"missing {sorted(missing)[:5]}, extra {sorted(extra)[:5]}"
-    differing = [k for k in up_state if not np.array_equal(up_state[k].numpy(), bmz_state[k].cpu().numpy())]
+    extra = {
+        k
+        for k in set(bmz_state) - set(up_state)
+        if not k.startswith("embedding_layer.")
+    }
+    assert (
+        not missing and not extra
+    ), f"missing {sorted(missing)[:5]}, extra {sorted(extra)[:5]}"
+    differing = [
+        k
+        for k in up_state
+        if not np.array_equal(up_state[k].numpy(), bmz_state[k].cpu().numpy())
+    ]
     assert not differing, f"weights differ in {differing[:5]}"
     assert list(bmz_model.classes) == list(upstream_model.labels)
     assert bmz_model.sample_duration == upstream_model.window_duration
@@ -157,6 +203,9 @@ def test_frame_scores_match(upstream_outputs, bmz_model, audio_files, audio_key)
     assert len(bmz) >= n, f"BMZ has {len(bmz)} frames, upstream {n}"
     starts = bmz.index.get_level_values("start_time").to_numpy()[:n]
     np.testing.assert_allclose(starts, np.arange(n) / bmz_model.frame_rate, atol=1e-9)
+    record_score_diffs(
+        "BirdCODE", audio_key, bmz.values[:n], up, "sigmoid", name="frame scores"
+    )
     assert_allclose_report(bmz.values[:n], up, atol=frame_atol, name="frame scores")
 
 
@@ -170,8 +219,12 @@ def test_clip_scores_match(upstream_outputs, bmz_model, audio_files, audio_key):
     assert len(bmz) in (n, n + 1), f"BMZ has {len(bmz)} clips, upstream {n} full clips"
     starts = bmz.index.get_level_values("start_time").to_numpy()[:n]
     np.testing.assert_allclose(starts, np.arange(n) * bmz_model.sample_duration)
+    record_score_diffs(
+        "BirdCODE", audio_key, bmz.values[:n], up, "sigmoid", name="clip scores"
+    )
     assert_allclose_report(bmz.values[:n], up, atol=clip_atol, name="clip scores")
-    assert_same_top_k(bmz.values[:n], up, k=5)
+    if audio_key != "silence":  # near-tied scores; order is not meaningful
+        assert_same_top_k(bmz.values[:n], up, k=5)
 
 
 @pytest.mark.parametrize("audio_key", list(TOLERANCES))
@@ -200,5 +253,8 @@ def test_default_device_matches_upstream(upstream_outputs, audio_files):
     up = upstream_outputs("native_32k")["clip_scores"]
     bmz = model.predict([audio_files["native_32k"]], progress_bar=False)
     assert_allclose_report(
-        bmz.values[: len(up)], up, atol=atol, name=f"clip scores (device={model.device})"
+        bmz.values[: len(up)],
+        up,
+        atol=atol,
+        name=f"clip scores (device={model.device})",
     )

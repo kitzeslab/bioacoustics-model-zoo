@@ -36,24 +36,35 @@ only the low-band heuristic, which upstream cannot be configured to do.
 
 Requires: pip install "hawkears>=2.3.0" (the BMZ HawkEars2 dependency)
 
-Measured agreement (hawkears 2.3.0, britekit 1.8.4, BMZ 0.13.4, MPS, macOS arm64):
-    all cases pass at SCORE_ATOL = 1e-5 (labels, frame scores and clip scores).
+Recordings: native_32k, resampled_48k and the corner cases in
+conftest.CORNER_CASES (0.2 s file, silence, stereo, clipped 16-bit, 37 kHz).
+Upstream skips the 0.2 s file (too short for one spectrogram); BMZ returns no
+rows for it, which the tests check.
+
+Measured agreement (hawkears 2.3.0, britekit 1.8.4, BMZ 0.13.4+, MPS, macOS arm64):
+    every recording and case: max |diff| 0 for labels, frame scores and clip
+    scores (on the sigmoid and logit scales). Tests use SCORE_ATOL = 1e-5.
+    Note: both sides score digital silence above 0.5 for some classes (13 frame
+    scores by default).
     An earlier one-off check of predict_frames(heuristics=True) against the
     stock Analyzer found max |diff| 0.
 """
 
 import shutil
 from contextlib import contextmanager
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from conftest import assert_allclose_report
+from conftest import CORNER_CASES, assert_allclose_report, record_score_diffs
 
 pytest.importorskip("hawkears", reason="upstream `hawkears` package not installed")
 
 # BMZ and upstream run the same code on the same device; allow only float noise
 SCORE_ATOL = 1e-5
+
+AUDIO_KEYS = ("native_32k", "resampled_48k") + CORNER_CASES
 
 # Each case is (BMZ keyword arguments, matching upstream analyze() keyword
 # arguments, upstream config overrides written to a YAML file)
@@ -91,10 +102,10 @@ def bmz_model():
 
 @pytest.fixture(scope="module")
 def recordings(audio_files, tmp_path_factory):
-    """Two recordings in one folder: upstream takes a folder plus a path list"""
+    """The test recordings in one folder: upstream takes a folder plus a path list"""
     folder = tmp_path_factory.mktemp("hawkears_audio")
     paths = []
-    for key in ["native_32k", "resampled_48k"]:
+    for key in AUDIO_KEYS:
         dest = folder / f"{key}.wav"
         shutil.copy(audio_files[key], dest)
         paths.append(str(dest))
@@ -203,7 +214,9 @@ def test_labels_match(bmz_model, case):
     bmz = bmz_model.label(case["paths"], progress_bar=False, **case["bmz_kwargs"])
     up = case["detections"]
     if case["name"] == "default":
-        assert len(up) > 0, "upstream produced no detections; test audio is not informative"
+        assert (
+            len(up) > 0
+        ), "upstream produced no detections; test audio is not informative"
     # with location filtering, no detections can remain (latlon_winter); BMZ must agree
 
     bmz, up = _sorted(bmz), _sorted(up)
@@ -219,18 +232,22 @@ def test_labels_match(bmz_model, case):
         )
     np.testing.assert_allclose(bmz["start_time"], up["start_time"], atol=1e-9)
     np.testing.assert_allclose(bmz["end_time"], up["end_time"], atol=1e-9)
-    assert_allclose_report(bmz["score"], up["score"], atol=SCORE_ATOL, name="label scores")
+    assert_allclose_report(
+        bmz["score"], up["score"], atol=SCORE_ATOL, name="label scores"
+    )
 
 
 def test_frame_scores_match(bmz_model, case):
     kwargs = {"heuristics": True, **case["bmz_kwargs"]}
     bmz = bmz_model.predict_frames(case["paths"], progress_bar=False, **kwargs)
     for path in case["paths"]:
+        if _skipped_upstream(case, path, bmz):
+            continue
         before, filtered = case["frame_maps"][path]
         frames = bmz.loc[path].to_numpy(dtype=np.float64)
-        assert frames.shape == before.shape, (
-            f"{path}: BMZ {frames.shape} frames vs upstream {before.shape}"
-        )
+        assert (
+            frames.shape == before.shape
+        ), f"{path}: BMZ {frames.shape} frames vs upstream {before.shape}"
 
         # classes upstream filters as rare (filtered, but not on the exclude
         # list) must be NaN in BMZ; nothing else may be NaN
@@ -245,6 +262,14 @@ def test_frame_scores_match(bmz_model, case):
         if case["name"] in ("region_date", "latlon_winter"):
             assert rare.any(), "location case filtered no classes; check region data"
 
+        record_score_diffs(
+            f"HawkEars2 frames ({case['name']})",
+            Path(path).stem,
+            frames[:, ~nan_cols],
+            before[:, ~nan_cols],
+            "sigmoid",
+            name="frame scores",
+        )
         assert_allclose_report(
             frames[:, ~nan_cols],
             before[:, ~nan_cols],
@@ -253,13 +278,27 @@ def test_frame_scores_match(bmz_model, case):
         )
 
 
+def _skipped_upstream(case, path, bmz):
+    """True if upstream made no frame map for `path`; BMZ must then return no rows
+
+    Upstream skips recordings too short for one spectrogram (the 0.2 s file).
+    """
+    if path in case["frame_maps"]:
+        return False
+    files = bmz.index.get_level_values(0)
+    assert path not in set(files), f"{path}: upstream skipped it, BMZ returned rows"
+    return True
+
+
 def _included_classes(bmz_model):
     """Boolean mask of classes not on the config's exclude list"""
     from hawkears.core.class_manager import ClassManager
 
     class_mgr = ClassManager(bmz_model.cfg)
     n_classes = len(bmz_model.classes)
-    return np.array([class_mgr.class_info_by_index(i).include for i in range(n_classes)])
+    return np.array(
+        [class_mgr.class_info_by_index(i).include for i in range(n_classes)]
+    )
 
 
 def test_clip_scores_are_frame_maxima(bmz_model, case):
@@ -269,6 +308,8 @@ def test_clip_scores_are_frame_maxima(bmz_model, case):
     bmz = bmz_model.predict(case["paths"], progress_bar=False, heuristics=True)
     fps = bmz_model.cfg.train.sed_fps
     for path in case["paths"]:
+        if _skipped_upstream(case, path, bmz):
+            continue
         before, _ = case["frame_maps"][path]
         clips = bmz.loc[path]
         starts = clips.index.get_level_values("start_time").to_numpy()
@@ -280,6 +321,17 @@ def test_clip_scores_are_frame_maxima(bmz_model, case):
                 for s, e in zip(starts, ends)
             ]
         )
+        record_score_diffs(
+            "HawkEars2 clips (default)",
+            Path(path).stem,
+            clips.to_numpy(dtype=np.float64),
+            expected,
+            "sigmoid",
+            name="clip scores",
+        )
         assert_allclose_report(
-            clips.to_numpy(dtype=np.float64), expected, atol=SCORE_ATOL, name="clip scores"
+            clips.to_numpy(dtype=np.float64),
+            expected,
+            atol=SCORE_ATOL,
+            name="clip scores",
         )
