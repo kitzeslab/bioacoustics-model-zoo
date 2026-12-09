@@ -32,7 +32,8 @@ Repository = "https://github.com/kitzeslab/bioacoustics-model-zoo"
 Documentation = "https://github.com/kitzeslab/bioacoustics-model-zoo/blob/main/README.md"
 
 [project.optional-dependencies]
-tensorflow = ["tensorflow>=2.20.0", "tf-keras>=2.20.0", "kagglehub>=1.0.0"]
+# YAMNet resamples audio with resampy
+tensorflow = ["tensorflow>=2.20.0", "tf-keras>=2.20.0", "kagglehub>=1.0.0", "resampy>=0.4.0"]
 perch = ["tensorflow>=2.20.0", "tf-keras>=2.20.0", "kagglehub>=1.0.0"]
 perch2 = ["tensorflow>=2.20.0", "tf-keras>=2.20.0", "kagglehub>=1.0.0"]
 birdnet = ["ai-edge-litert>=2.1.2"]

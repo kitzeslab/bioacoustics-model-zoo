@@ -9,9 +9,10 @@ import opensoundscape
 from opensoundscape.preprocess.preprocessors import AudioPreprocessor
 from opensoundscape.ml.dataloaders import SafeAudioDataloader
 from tqdm.autonotebook import tqdm
+from opensoundscape.annotations import CategoricalLabels
 from opensoundscape import Audio, Action
 
-from bioacoustics_model_zoo.utils import register_bmz_model
+from bioacoustics_model_zoo.utils import register_bmz_model, require
 from bioacoustics_model_zoo.tensorflow_wrapper import (
     TensorFlowModelWithPytorchClassifier,
 )
@@ -27,34 +28,87 @@ def class_names_from_csv(class_map_csv_text):
     return class_names
 
 
-class YAMNetDataloader(SafeAudioDataloader):
-    """wraps SafeAudioDataloader to return sample arrays"""
+# YAMNet scores FRAME_DURATION windows every FRAME_HOP seconds. The final STFT window
+# of a frame extends past it, so a frame is computed from FRAME_AUDIO_DURATION of audio
+FRAME_DURATION = 0.96
+FRAME_HOP = 0.48
+FRAME_AUDIO_DURATION = 0.975
+SPEC_ROWS_PER_HOP = 48  # log mel spectrogram rows (10 ms each) per FRAME_HOP
 
-    def __init__(self, *args, **kwargs):
+
+def _n_complete_frames(duration):
+    """number of YAMNet frames that fit in `duration` seconds without padding"""
+    return int((duration - FRAME_AUDIO_DURATION) / FRAME_HOP + 1e-9) + 1
+
+
+class YAMNetDataloader(SafeAudioDataloader):
+    """wraps SafeAudioDataloader to return sample arrays
+
+    Files are split into overlapping pieces of preprocessor.sample_duration seconds.
+    Each piece starts where the first frame not completed by the previous piece starts,
+    so that together the pieces give the same frames as running the whole file at once.
+    """
+
+    def __init__(self, samples, preprocessor, *args, **kwargs):
         kwargs.update({"batch_size": 1})
         # since YAMNet internally batches and windows the audio, it makes sense to use partial
         # "remainder" mode even if we get less than sample_duration, eg 60 sec
         kwargs.update({"final_clip": "remainder"})
         kwargs.update({"collate_fn": opensoundscape.utils.identity})
-        super().__init__(*args, **kwargs)
+
+        # samples with clip start and end times are not split into pieces
+        has_clip_times = isinstance(samples, CategoricalLabels) or (
+            isinstance(samples, pd.DataFrame)
+            and (
+                isinstance(samples.index, pd.MultiIndex)
+                or {"file", "start_time", "end_time"} <= set(samples.columns)
+            )
+        )
+        user_set_overlap = any(
+            kwargs.get(k) is not None
+            for k in ("clip_overlap", "overlap_fraction", "clip_step")
+        )
+        # number of frames to keep from each piece (None: keep all)
+        self.frames_per_piece = None
+        if not has_clip_times and not user_set_overlap:
+            frames_per_piece = _n_complete_frames(preprocessor.sample_duration)
+            kwargs["clip_step"] = frames_per_piece * FRAME_HOP
+            self.frames_per_piece = frames_per_piece
+
+        super().__init__(samples, preprocessor, *args, **kwargs)
 
 
 @register_bmz_model
 class YAMNet(TensorFlowModelWithPytorchClassifier):
-    def __init__(self, handle='google/yamnet/TensorFlow2/yamnet/1', input_duration=60):
+    def __init__(
+        self,
+        handle="google/yamnet/TensorFlow2/yamnet/1",
+        input_duration=60,
+        resample_type="kaiser_best",
+    ):
         """load YAMNet Audio CNN from tensorflow hub
 
         Args:
             url to model path (default is YAMNet v1)
-            input_duration: (sec) this amount of audio in internally windowed into
-                0.96 sec clips with 0.48 sec overlap and batched for inference.
-                This implicitly determines the batch size.
+            input_duration: (sec) length of the pieces in which files are loaded (at
+                least 0.975). Each piece is internally windowed into 0.96 sec frames
+                with 0.48 sec overlap and batched for inference, so this determines the
+                batch size and memory use. It does not change which frames are returned.
+            resample_type: how audio not at YAMNet's 16 kHz is resampled: any librosa
+                `res_type` [default: "kaiser_best"]
+                - "kaiser_best" (default) resamples with resampy, as Google's YAMNet
+                  code does, and reproduces its scores
+                - "soxr_hq" is OpenSoundscape's usual default. It keeps more energy
+                  at 7-7.5 kHz, which YAMNet uses, so scores differ (by up to 0.13 on
+                  our test recordings)
+                To change it later, set
+                `model.preprocessor.pipeline["load_audio"].params["resample_type"]`
 
         Returns:
             object with .predict(), .generate_embeddings() etc methods
 
         Methods:
-            predict (alias for generate_logits): get per-audio-clip per-class scores in dataframe format
+            predict: get per-frame per-class scores (0.96 sec frames every 0.48 sec) in dataframe format
             embed: returns dataframe of embeddings (features from penultimate layer); optionally also return predictions
             generate_logmelspecs: returns np.array of 2d log-valued mel spectrogram arrays
 
@@ -72,6 +126,12 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
         persist across system restart), but this can be configured
         (see https://www.tensorflow.org/hub/caching#caching_of_compressed_downloads)
         """
+        if input_duration < FRAME_AUDIO_DURATION:
+            raise ValueError(
+                f"input_duration must be at least {FRAME_AUDIO_DURATION} sec, "
+                f"got {input_duration}"
+            )
+
         # only require tensorflow and kagglehub if/when this class is used
         try:
             import tensorflow as tf
@@ -81,6 +141,10 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
                 "YAMNet requires tensorflow and kagglehub packages to be installed. "
                 "Install in your python environment with `pip install tensorflow kagglehub`"
             ) from exc
+
+        if resample_type in ("kaiser_best", "kaiser_fast"):
+            # librosa uses resampy for these, but does not install it
+            require("resampy", "pip install resampy", needed_by="YAMNet")
 
         # Load the model.
         model_path = kagglehub.model_download(handle)
@@ -102,6 +166,11 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
         self.tf_model = tf_model
 
         self.sample_duration = self.input_duration = input_duration
+        # don't pad audio to input_duration: we would return the padding's frames as
+        # predictions. YAMNet pads its input to a whole number of frames itself.
+        # (The audio loader has already trimmed the clip.)
+        self.preprocessor.pipeline["trim_audio"].bypass = True
+        self.preprocessor.pipeline["load_audio"].params["resample_type"] = resample_type
         # the dataloader returns a list of AudioSample objects, with .data as audio waveform samples
         self.inference_dataloader_cls = YAMNetDataloader
         self.train_dataloader_cls = YAMNetDataloader
@@ -129,15 +198,18 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
         - internally, windows into batches:
         sliding windows of length 0.96 seconds and hop 0.48 seconds
         - since batching is internal, choice of input length determines batch size?
-        - and we have to manually re-create the start and end times of each window/frame?
-        - discards incomplete frame at end (it seems)
+        - we re-create the start and end times of each window/frame
+        - zero-pads the end of the waveform to complete the last frame (so the last
+        frame can end after the end of the audio)
 
         Args:
             dataloader: a dataloader created with self.predict_dataloader()
 
         Returns:
-            if return_embeddings=True, returns (logits, embeddings)
-            otherwise, returns logits
+            tuple of (scores, embeddings, logmelspecs, start_times, files): arrays
+            concatenated over all samples, and lists with the start time (seconds from
+            the beginning of the file) and file of each frame. A sample that fails to
+            load gives one frame of NaN scores and embeddings.
         """
         if dataloader.batch_size > 1:
             raise ValueError("batch size must be 1 for YAMNet")
@@ -148,29 +220,55 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
         logmelspecs = []
         start_times = []
         files = []
+        # pieces of a file after the first only add frames if they have audio past the
+        # end of the previous piece's last frame
+        min_samples = int(
+            round((FRAME_AUDIO_DURATION - FRAME_HOP) * self.preprocessor.sample_rate)
+        )
+        keep = getattr(dataloader, "frames_per_piece", None)
+
         for i, batch in enumerate(tqdm(dataloader, disable=not progress_bar)):
+            sample = batch[0]
+            if getattr(sample, "is_alternative", False):
+                # failed to load, and was replaced by a placeholder which has the first
+                # sample's file and start time: look up the original (not shuffled)
+                file, start, _ = dataloader.dataset.dataset.label_df.index[i]
+                logits.append(np.full((1, len(self._original_classes)), np.nan, "float32"))
+                embeddings.append(np.full((1, self.embedding_size), np.nan, "float32"))
+                start_times.append(start)
+                files.append(str(file))
+                continue
+
             # 1d input is batched into windows/frames internally by YAMNet
-            sample_array = batch[0].data.samples
-            # discard logmelspec return value to avoid large memory usage
-            batch_logits, batch_embeddings, batch_specs = self.tf_model(sample_array)
+            sample_array = sample.data.samples
+            start = sample.start_time or 0
+            if keep is not None and start > 0 and len(sample_array) <= min_samples:
+                continue
+
+            batch_logits, batch_embeddings, batch_specs = (
+                x.numpy() for x in self.tf_model(sample_array)
+            )
+            if keep is not None and len(batch_logits) > keep:
+                # the remaining frames are incomplete: the next piece starts with them
+                batch_logits = batch_logits[:keep]
+                batch_embeddings = batch_embeddings[:keep]
+                batch_specs = batch_specs[: keep * SPEC_ROWS_PER_HOP]
+
             # keep per-batch numpy arrays (float32) and concatenate once at the end:
             # converting via python lists is slow and upcasts to float64
-            logits.append(batch_logits.numpy())
-            embeddings.append(batch_embeddings.numpy())
-            logmelspecs.append(batch_specs.numpy())
+            logits.append(batch_logits)
+            embeddings.append(batch_embeddings)
+            logmelspecs.append(batch_specs)
 
-            # frames of returned scores start every 0.48 sec, and are 0.96 sec long
-            # the batch start/end time are determined by self.input_duration
-            batch_start_times = np.arange(
-                i * self.input_duration, (i + 1) * self.input_duration, 0.48
+            # frames start every 0.48 sec from the start of this sample; round to avoid
+            # floating point error, as opensoundscape does for clip times
+            start_times.extend(
+                np.round(start + np.arange(len(batch_logits)) * FRAME_HOP, 10)
             )
-            # we might get extra start time at the end
-            batch_start_times = batch_start_times[: len(batch_logits)]
-            start_times.extend(batch_start_times)
 
             # same file repeated for all frames in batch
             # AudioSample.source is the file path
-            files.extend([batch[0].source] * len(batch_logits))
+            files.extend([sample.source] * len(batch_logits))
 
             if wandb_session is not None:
                 wandb_session.log(
@@ -208,7 +306,8 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
 
         Returns:
             pd.DataFrame of per-class scores if return_dfs=True, or np.array if return_dfs=False
-            - scores are logit scores with no activation layer applied
+            - scores are sigmoid probabilities (0-1): YAMNet's last layer is a sigmoid
+            - one row per 0.96 sec frame, every 0.48 sec of each file or clip
         """
         # create dataloader to generate batches of AudioSamples
         dataloader = self.predict_dataloader(samples, **kwargs)
@@ -223,7 +322,7 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
         # put predictions in a DataFrame with multi-index
         preds = pd.DataFrame(
             index=pd.MultiIndex.from_arrays(
-                [files, start_times, np.array(start_times) + 0.96],
+                [files, start_times, np.round(np.array(start_times) + FRAME_DURATION, 10)],
                 names=["file", "start_time", "end_time"],
             ),
             data=preds,
@@ -250,14 +349,14 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
                 containing audio file paths, OR a pd.DataFrame with multi-index (file, start_time,
                 end_time)
             progress_bar: bool, if True, shows a progress bar with tqdm [default: True]
-            return_preds: bool, if True, returns two outputs (embeddings, logits)
+            return_preds: bool, if True, returns two outputs (embeddings, scores)
             return_dfs: bool, if True, returns embeddings as pd.DataFrame with multi-index like
                 .predict(). if False, returns np.array of embeddings [default: True].
             kwargs are passed to self.predict_dataloader()
 
         Returns: (embeddings, preds) if return_preds=True or embeddings if return_preds=False
             types are pd.DataFrame if return_dfs=True, or np.array if return_dfs=False
-            - preds are always logit scores with no activation layer applied
+            - preds are sigmoid probabilities (0-1), from YAMNet's final sigmoid layer
             - embeddings are the feature vectors from the penultimate layer of the network
         """
         # create dataloader to generate batches of AudioSamples
@@ -273,7 +372,7 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
             # put embeddings in DataFrame with multi-index like .predict()
             embeddings = pd.DataFrame(
                 index=pd.MultiIndex.from_arrays(
-                    [files, start_times, np.array(start_times) + 0.96],
+                    [files, start_times, np.round(np.array(start_times) + FRAME_DURATION, 10)],
                     names=["file", "start_time", "end_time"],
                 ),
                 data=embeddings,
@@ -284,7 +383,7 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
                 # put predictions in a DataFrame with same index as embeddings
                 preds = pd.DataFrame(
                     index=pd.MultiIndex.from_arrays(
-                        [files, start_times, np.array(start_times) + 0.96],
+                        [files, start_times, np.round(np.array(start_times) + FRAME_DURATION, 10)],
                         names=["file", "start_time", "end_time"],
                     ),
                     data=preds,

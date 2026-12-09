@@ -147,6 +147,30 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
   256 kHz: on 384 kHz bat recordings, by up to 0.005. With this and the new
   default clip length, detections match upstream's `process_files` to within
   2e-6 in score on mono bat recordings.
+
+- **`YAMNet` now returns the same frames as Google's original YAMNet, with correct
+  start times.** `predict()`, `embed()` and `generate_logmelspecs()` return
+  different rows:
+  - Start times are now seconds from the start of each file. Previously they were
+    wrong for every file after the first in a call, and for clips given as a
+    DataFrame with start and end times. **Re-run any saved results from these.**
+  - Files and clips are no longer padded to 60 s, so silent frames after the end
+    of the audio are no longer returned: a 10 s file gives 21 rows, not 124.
+    Averages over a file's rows will change.
+  - Files longer than `input_duration` (60 s) no longer miss the frame across each
+    60 s boundary, or cut short the one before it (score changes up to 0.05).
+  - Clips longer than `input_duration` are scored in full, not truncated.
+  - A file or clip that fails to load gives one row of NaN under its own name.
+    Previously it gave scores of silence under the first file's name.
+  - `input_duration` must be at least 0.975 s.
+- **`YAMNet` now resamples audio with `resample_type="kaiser_best"` (resampy)**, as
+  Google's YAMNet code does, instead of soxr_hq, and reproduces its scores to
+  within 1e-4. Scores and embeddings change for audio not at 16 kHz: on our test
+  recordings, scores by up to 0.13, and the top class in up to 3 of 21 frames.
+  `YAMNet(resample_type="soxr_hq")` gives the previous resampling. YAMNet now requires
+  `resampy`, which the `tensorflow` extra installs. Don't mix embeddings from before
+  and after this change; retrain classifiers fit on the old ones.
+
 - **HawkEars no longer calls the GitHub API to find checkpoints.** Each
   `HawkEars(...)` made three unauthenticated GitHub API calls, even when its
   checkpoints were cached. GitHub allows 60 such calls per hour, so loading

@@ -347,6 +347,7 @@ pytorch = [
 ]
 tensorflow = [
     { name = "kagglehub" },
+    { name = "resampy" },
     { name = "tensorflow" },
     { name = "tf-keras" },
 ]
@@ -379,6 +380,7 @@ requires-dist = [
     { name = "packaging", specifier = ">=20.0" },
     { name = "resampy", marker = "extra == 'all'", specifier = ">=0.4.0" },
     { name = "resampy", marker = "extra == 'birdcode'", specifier = ">=0.4.0" },
+    { name = "resampy", marker = "extra == 'tensorflow'", specifier = ">=0.4.0" },
     { name = "safetensors", marker = "extra == 'all'", specifier = ">=0.4.0" },
     { name = "safetensors", marker = "extra == 'mixit'", specifier = ">=0.4.0" },
     { name = "safetensors", marker = "extra == 'pytorch'", specifier = ">=0.4.0" },

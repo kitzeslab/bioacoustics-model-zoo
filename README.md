@@ -62,7 +62,7 @@ pip install timm torch torchvision torchaudio
 pip install torch torchvision torchaudio transformers
 
 # For TensorFlow models (Perch, YAMNet)
-pip install tensorflow kagglehub
+pip install tensorflow kagglehub resampy # resampy is only for YAMNet
 
 # For BirdNET V2 (Note: LiteRT not available on Windows yet)
 pip install ai-edge-litert
@@ -647,7 +647,7 @@ Embedding model trained on AudioSet YouTube
 
 Additional required packages:
 
-`tensorflow`, `kagglehub`
+`tensorflow`, `kagglehub`, `resampy`
 
 Example:
 

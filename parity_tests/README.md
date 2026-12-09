@@ -40,7 +40,7 @@ package is missing is skipped.
 | `test_batdetect2_parity.py` | `BatDetect2` | [`batdetect2`](https://github.com/macaodha/batdetect2) 2.x `BatDetect2API.process_files()` | `pip install --pre --upgrade batdetect2`; downloads upstream's example bat recordings from GitHub | Same detections on bat recordings, 1.7e-6 in scores. Bird recordings (almost nothing in the 10–120 kHz band): 0.011 in detection scores, 0.048 in clip scores. With `sample_duration=10`, matches upstream `process_audio()` |
 | `test_separation_model_parity.py` | `SeparationModel` (4 and 8 sources) | Google's [sound-separation](https://github.com/google-research/sound-separation) `process_wav.py` and `inference.py` | `tensorflow`, the TF checkpoints (as for `test_bird_mixit_parity.py`), and a clone of sound-separation, given as `SOUND_SEPARATION_REPO=/path/to/sound-separation` | None: 0 in separated audio on every recording; 1 LSB in the written 16-bit WAVs |
 | `test_whale_parity.py` | `HumpbackWhale`, `MultiSpeciesWhale` | the Kaggle SavedModels' own `score` signature, on the whole file | none beyond BMZ's requirements (`tensorflow`, `kagglehub`) | HumpbackWhale: 6e-5 logits. MultiSpeciesWhale: 1.1e-4 logits. No score > 0.5 on the test audio (no whales) |
-| `test_yamnet_parity.py` | `YAMNet` | the original [YAMNet code](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet) and `yamnet.h5` weights | a clone of tensorflow/models with `yamnet.h5` downloaded into it, given as `YAMNET_REPO=/path/to/models` (see module docstring), and `pip install tf_keras resampy` (also needs `tensorflow`, `kagglehub`) | With `resample_type="kaiser_best"`: 8e-5 scores everywhere. Default soxr_hq: 0.13 (0.081 on scores > 0.5). Which frames are returned, and their start times, differ: see Known differences |
+| `test_yamnet_parity.py` | `YAMNet` | the original [YAMNet code](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet) and `yamnet.h5` weights | a clone of tensorflow/models with `yamnet.h5` downloaded into it, given as `YAMNET_REPO=/path/to/models` (see module docstring), and `pip install tf_keras resampy` (also needs `tensorflow`, `kagglehub`) | None beyond floating point: 8e-5 scores (1e-5 except in the last frame at 44.1 kHz). Same frames and start times |
 
 ### Models without a parity test yet
 
@@ -159,10 +159,11 @@ Differences found so far (details and numbers in each module's docstring):
 | `HawkEars2` | none (0.2 s file skipped by both) | 0 | |
 | `BirdNETGeomodel` | Year-round: a V4.0 export reads week -1/0 as week 47/48; BMZ (like `predict.py`) takes the max over weeks 1-48 | n/a | handled: BMZ never passes -1/0 to the model |
 | `SeparationModel` | Upstream does not resample or mix to mono: it expects 22.05 kHz files and separates only the left channel of stereo. BMZ resamples and mixes to mono | stereo recording: up to 0.025, as large as the output peak | intentional |
-| `YAMNet` | Every file or clip is padded to 60 s and the padding's frames are returned as predictions | 10 s file: 124 rows, upstream 21 | BMZ bug, not fixed (strict xfail) |
-| `YAMNet` | `start_time` is computed from the batch number: wrong for every file after the first, and for clips given as a DataFrame | off by 60 s or more | BMZ bug, not fixed (strict xfail) |
-| `YAMNet` | Files over 60 s run as 60 s pieces: no frame spans two pieces, and the last frame of each piece is cut short | 1 frame in 125 missing; last frame up to 0.053 | BMZ bug, not fixed (missing frame: strict xfail) |
-| `YAMNet` | Resampler: BMZ default soxr_hq; upstream resampy kaiser_best, which attenuates 7-7.5 kHz, inside YAMNet's mel range | up to 0.13 in scores, top class differs in up to 3 of 21 frames | `resample_type="kaiser_best"` reproduces upstream |
+| `YAMNet` | Every file or clip was padded to 60 s and the padding's frames returned as predictions | 10 s file: 124 rows, upstream 21 | fixed: audio is not padded; same frames |
+| `YAMNet` | `start_time` was computed from the batch number: wrong for every file after the first, and for clips given as a DataFrame | off by 60 s or more | fixed |
+| `YAMNet` | Files over 60 s ran as separate 60 s pieces: no frame spanned two pieces, and the last frame of each was cut short | 1 frame in 125 missing; last frame up to 0.053 | fixed: pieces overlap; scores within 5e-6 |
+| `YAMNet` | Resampler: BMZ used soxr_hq; upstream resampy kaiser_best, which attenuates 7-7.5 kHz, inside YAMNet's mel range | up to 0.13 in scores, top class differs in up to 3 of 21 frames | fixed: BMZ default is now `resample_type="kaiser_best"` |
+| `YAMNet` | Audio loading: the last sample or two of a resampled file can differ, and a 60 s piece or a clip can start one sample early (the loader truncates start × sample rate) | last frame at 44.1 kHz: 8e-5; one-sample shift: up to 2.5e-3 | accepted |
 | `BirdCODE`, `BirdMixIT` | none beyond per-clip vs whole-file resampling (BirdCODE) | ≤ 2e-3 | |
 
 ## Adding a parity test
