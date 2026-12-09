@@ -8,7 +8,6 @@ import pandas as pd
 import opensoundscape
 from opensoundscape.preprocess.preprocessors import AudioPreprocessor
 from opensoundscape.ml.dataloaders import SafeAudioDataloader
-import tensorflow
 from tqdm.autonotebook import tqdm
 from opensoundscape import Audio, Action
 

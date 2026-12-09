@@ -1,19 +1,14 @@
 from pathlib import Path
 import pandas as pd
 import numpy as np
-import tensorflow
 import torch
 import warnings
 import platform
 
-import opensoundscape
-from opensoundscape.preprocess.preprocessors import AudioAugmentationPreprocessor
-from opensoundscape.ml.dataloaders import SafeAudioDataloader
 from tqdm.autonotebook import tqdm
-from opensoundscape import Action, Audio, CNN
+from opensoundscape import Action
 
 from bioacoustics_model_zoo.utils import (
-    collate_to_np_array,
     AudioSampleArrayDataloader,
     perch_normalize,
     register_bmz_model,
@@ -109,7 +104,7 @@ class Perch(TensorFlowModelWithPytorchClassifier):
         if path.startswith("google/"):
             # load from kagglehub
             model_path = kagglehub.model_download(path)
-            tf_model = tensorflow.saved_model.load(model_path)
+            tf_model = tf.saved_model.load(model_path)
 
             # load lists of taxonomic levels
             label_csv = Path(model_path) / "assets/label.csv"

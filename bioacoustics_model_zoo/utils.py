@@ -4,8 +4,35 @@ import numpy as np
 from pathlib import Path
 import torch
 import hashlib
+import importlib
 
 BMZ_MODEL_LIST = []
+
+
+def require(module, install_hint, needed_by=None):
+    """Import and return an optional dependency, or raise an informative ImportError
+
+    Model modules call this at use time (e.g. in a model's __init__) rather than
+    importing optional packages at module level, so that every model class can be
+    imported, documented, and registered even when its dependencies are missing.
+
+    Args:
+        module: name of the module to import, e.g. "tensorflow" or "timm.models"
+        install_hint: shell command or instructions for installing the package
+        needed_by: optional name of the model or feature that needs the package,
+            used in the error message
+
+    Returns:
+        the imported module
+    """
+    try:
+        return importlib.import_module(module)
+    except ImportError as e:
+        who = f"{needed_by} requires" if needed_by else "This model requires"
+        raise ImportError(
+            f"{who} the '{module}' package, which is missing from the environment. "
+            f"Install with: {install_hint}"
+        ) from e
 
 
 def perch_normalize(audio, peak_level=0.25):

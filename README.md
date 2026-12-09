@@ -687,6 +687,7 @@ To contribute a model to the model zoo, email `sam.lapp@pitt.edu` or add a model
   - in the docstring, provide an example of use
   - in the docstring, also include a suggested citation for others using the model
   - decorate your class with `@register_bmz_model` 
+  - do not import optional packages (anything not in the core dependencies, such as tensorflow or timm) at the top of your module: import them where they are used, e.g. with `utils.require("tensorflow", "pip install tensorflow", needed_by="NewModel")` in `__init__`, so that the package and your class can be imported without them
 - add an import statement in `__init__.py` to import your model class into the top-level package API (`from bioacoustics_model_zoo.new_model import NewModel`)
 - add your model to the Model List below in this document, with example usage
 - submit a pull request ([GitHub's help page](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request-from-a-fork))

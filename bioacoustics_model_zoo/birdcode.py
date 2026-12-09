@@ -2,12 +2,10 @@ from tqdm.autonotebook import tqdm
 import pandas as pd
 import numpy as np
 import torch
-import birdnames
 from opensoundscape.ml.cnn import SpectrogramClassifier, register_model_cls
 from opensoundscape.preprocess.preprocessors import AudioAugmentationPreprocessor
-from sound_event_detection.models import FrameDetector
 
-from bioacoustics_model_zoo.utils import register_bmz_model
+from bioacoustics_model_zoo.utils import register_bmz_model, require
 
 
 @register_bmz_model
@@ -48,13 +46,26 @@ class BirdCODE(SpectrogramClassifier):
             raise ValueError(
                 "MPS inference is not currently working correctly (https://github.com/earthspecies/sound-event-detection/issues/3). Use cpu or cuda."
             )
+        sed_models = require(
+            "sound_event_detection.models",
+            "pip install git+https://github.com/earthspecies/sound-event-detection.git",
+            needed_by="BirdCODE",
+        )
         network = (
-            FrameDetector.from_hf_hub(
+            sed_models.FrameDetector.from_hf_hub(
                 "EarthSpeciesProject/sed-birdcode", revision=version
             )
             .eval()
             .to(device)
         )
+        if class_names not in ("scientific", "common", "alpha", "ebird"):
+            raise ValueError(
+                f"Invalid class_names: {class_names}. Must be one of 'scientific', 'common', 'alpha', or 'ebird'."
+            )
+        if class_names != "scientific":
+            birdnames = require(
+                "birdnames", "pip install birdnames", needed_by="BirdCODE"
+            )
         if class_names == "scientific":
             classes = network.labels
         elif class_names == "common":
@@ -63,10 +74,6 @@ class BirdCODE(SpectrogramClassifier):
             classes = birdnames.alpha(network.labels)
         elif class_names == "ebird":
             classes = birdnames.ebird(network.labels)
-        else:
-            raise ValueError(
-                f"Invalid class_names: {class_names}. Must be one of 'scientific', 'common', 'alpha', or 'ebird'."
-            )
 
         super().__init__(
             architecture=network,

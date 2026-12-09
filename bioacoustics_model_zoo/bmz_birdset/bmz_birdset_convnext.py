@@ -1,12 +1,13 @@
+import functools
+
 import torch
-from transformers import ConvNextForImageClassification
 from opensoundscape import SpectrogramClassifier
 from opensoundscape.ml.cnn import register_model_cls
 from opensoundscape.preprocess.preprocessors import register_preprocessor_cls
 from opensoundscape.preprocess.preprocessors import preprocessor_from_dict
 
 from bioacoustics_model_zoo.bmz_birdset.birdset_preprocessing import BirdsetPreprocessor
-from bioacoustics_model_zoo.utils import register_bmz_model
+from bioacoustics_model_zoo.utils import register_bmz_model, require
 from bioacoustics_model_zoo.cache import get_model_cache_dir
 
 
@@ -26,17 +27,46 @@ class ConvNextBirdsetPreprocessor(BirdsetPreprocessor):
         self.pipeline.rescale.set(input_mean=-4.268, input_std=4.569)
 
 
-class ConvNextForImageClassificationLogits(ConvNextForImageClassification):
-    """simplfy forward call to just return logits
+@functools.cache
+def _convnext_logits_cls():
+    """Build ConvNextForImageClassificationLogits on first use
 
-    parent class forward call returns object containing logits, loss, intermediate outputs
+    The parent class comes from `transformers`, an optional dependency, so the
+    subclass is created at use time rather than at import time.
     """
+    transformers = require(
+        "transformers",
+        "pip install transformers torchvision",
+        needed_by="BirdSetConvNeXT",
+    )
 
-    def forward(self, pixel_values=None, labels=None, **kwargs):
-        # do not pass labels, so that loss is not computed
-        # we compute the loss elsewhere if required
-        # TODO: revisit - might be faster to allow forward to compute loss?
-        return super().forward(pixel_values, labels=None, **kwargs).logits
+    class ConvNextForImageClassificationLogits(
+        transformers.ConvNextForImageClassification
+    ):
+        """simplfy forward call to just return logits
+
+        parent class forward call returns object containing logits, loss, intermediate outputs
+        """
+
+        def forward(self, pixel_values=None, labels=None, **kwargs):
+            # do not pass labels, so that loss is not computed
+            # we compute the loss elsewhere if required
+            # TODO: revisit - might be faster to allow forward to compute loss?
+            return super().forward(pixel_values, labels=None, **kwargs).logits
+
+    # make the class picklable as a module-level name (resolved by __getattr__ below)
+    ConvNextForImageClassificationLogits.__module__ = __name__
+    ConvNextForImageClassificationLogits.__qualname__ = (
+        "ConvNextForImageClassificationLogits"
+    )
+    return ConvNextForImageClassificationLogits
+
+
+def __getattr__(name):
+    # lazily provide the transformers-based class as a module attribute
+    if name == "ConvNextForImageClassificationLogits":
+        return _convnext_logits_cls()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @register_bmz_model
@@ -96,7 +126,7 @@ class BirdSetConvNeXT(SpectrogramClassifier):
         # Get cache directory for BirdSet models
         hf_cache_dir = str(get_model_cache_dir("birdset_convnext", cache_dir))
 
-        model = ConvNextForImageClassificationLogits.from_pretrained(
+        model = _convnext_logits_cls().from_pretrained(
             "DBD-research-group/ConvNeXT-Base-BirdSet-XCL",
             cache_dir=hf_cache_dir,
             ignore_mismatched_sizes=True,

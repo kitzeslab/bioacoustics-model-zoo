@@ -19,15 +19,12 @@ from opensoundscape.preprocess.actions import register_action_cls
 
 from bioacoustics_model_zoo.bmz_hawkears import hawkears_base_config
 from bioacoustics_model_zoo.bmz_hawkears.utils import list_hawkears_checkpoints
-from bioacoustics_model_zoo.bmz_hawkears.architecture_constructors import (
-    create_model,
-    get_hgnet,
-)
 import torch
 from bioacoustics_model_zoo.utils import (
     download_cached_file,
     register_bmz_model,
     Ensemble,
+    require,
 )
 
 
@@ -211,13 +208,8 @@ class HawkEars(CNN):
         cache_dir=None,
         verbose=False,
     ):
-        try:
-            import timm
-            import cv2
-        except Exception as e:
-            raise Exception(
-                "install the timm and opencv-python packages to use HawkEars (pip install timm opencv-python)"
-            ) from e
+        require("timm", "pip install timm", needed_by="HawkEars")
+        require("cv2", "pip install opencv-python", needed_by="HawkEars")
 
         self.is_lowband_model = load_lowband_model
         self.is_embedding_model = load_embedding_model
@@ -282,6 +274,11 @@ class HawkEars(CNN):
                 class_codes = m_class_codes
             if classes is None:
                 classes = m_classes
+
+            # architecture_constructors requires timm, so import it only when used
+            from bioacoustics_model_zoo.bmz_hawkears.architecture_constructors import (
+                create_model,
+            )
 
             model = create_model(model_name, num_classes=len(classes))
 
@@ -554,6 +551,9 @@ class HawkEars_v010(CNN):
         force_reload=False,
         cache_dir=None,
     ):
+        require("timm", "pip install timm", needed_by="HawkEars_v010")
+        require("cv2", "pip install opencv-python", needed_by="HawkEars_v010")
+
         self.version = "0.1.0"
         self.name = "hawkears_v010"
         # use custom config if provided, otherwise default
@@ -609,6 +609,10 @@ class HawkEars_v010(CNN):
             # Note: if a new tag has an ensemble of models uses a different
             # architecture, we will need to change the model constructor logic
             hgshape = model_name.split("_")[-1]
+            from bioacoustics_model_zoo.bmz_hawkears.architecture_constructors import (
+                get_hgnet,
+            )
+
             model = get_hgnet(hgshape, num_classes=len(classes))
             # remove 'base_model' prefix from state dict keys to match our architecture
             state_dict = {

@@ -1,10 +1,11 @@
+import functools
+
 import torch
-from transformers import EfficientNetForImageClassification
 from opensoundscape import SpectrogramClassifier
 from opensoundscape.preprocess.preprocessors import preprocessor_from_dict, register_preprocessor_cls
 from opensoundscape.ml.cnn import register_model_cls
 from bioacoustics_model_zoo.bmz_birdset.birdset_preprocessing import BirdsetPreprocessor
-from bioacoustics_model_zoo.utils import register_bmz_model
+from bioacoustics_model_zoo.utils import register_bmz_model, require
 from bioacoustics_model_zoo.cache import get_model_cache_dir
 
 
@@ -24,16 +25,41 @@ class EfficientnetBirdsetPreprocessor(BirdsetPreprocessor):
         self.pipeline.rescale.set(input_mean=-4.268, input_std=4.569)
 
 
-class EfficientNetLogits(EfficientNetForImageClassification):
-    """simplfy forward call to just return logits
+@functools.cache
+def _efficientnet_logits_cls():
+    """Build EfficientNetLogits on first use
 
-    parent class forward call returns object containing logits, loss, intermediate outputs
+    The parent class comes from `transformers`, an optional dependency, so the
+    subclass is created at use time rather than at import time.
     """
+    transformers = require(
+        "transformers",
+        "pip install transformers torchvision",
+        needed_by="BirdSetEfficientNetB1",
+    )
 
-    def forward(self, pixel_values=None, labels=None, **kwargs):
-        # do not pass labels, so that loss is not computed
-        # we compute the loss elsewhere if required
-        return super().forward(pixel_values, labels=None, **kwargs).logits
+    class EfficientNetLogits(transformers.EfficientNetForImageClassification):
+        """simplfy forward call to just return logits
+
+        parent class forward call returns object containing logits, loss, intermediate outputs
+        """
+
+        def forward(self, pixel_values=None, labels=None, **kwargs):
+            # do not pass labels, so that loss is not computed
+            # we compute the loss elsewhere if required
+            return super().forward(pixel_values, labels=None, **kwargs).logits
+
+    # make the class picklable as a module-level name (resolved by __getattr__ below)
+    EfficientNetLogits.__module__ = __name__
+    EfficientNetLogits.__qualname__ = "EfficientNetLogits"
+    return EfficientNetLogits
+
+
+def __getattr__(name):
+    # lazily provide the transformers-based class as a module attribute
+    if name == "EfficientNetLogits":
+        return _efficientnet_logits_cls()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @register_bmz_model
@@ -89,7 +115,7 @@ class BirdSetEfficientNetB1(SpectrogramClassifier):
         # Get cache directory for BirdSet models
         hf_cache_dir = str(get_model_cache_dir("birdset_efficientnetb1", cache_dir))
 
-        model = EfficientNetLogits.from_pretrained(
+        model = _efficientnet_logits_cls().from_pretrained(
             "DBD-research-group/EfficientNet-B1-BirdSet-XCL",
             cache_dir=hf_cache_dir,
             ignore_mismatched_sizes=True,

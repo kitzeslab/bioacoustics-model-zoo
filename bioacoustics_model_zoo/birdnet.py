@@ -206,8 +206,8 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
                 resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
             except ModuleNotFoundError as exc:
                 raise ModuleNotFoundError(
-                    "BirdNet requires tensorflow or ai-edge-litert package to be installed. "
-                    "Install in your python environment with `pip install tensorflow`"
+                    "BirdNET_V2 requires the 'ai_edge_litert' package (or tensorflow), which is "
+                    "missing from the environment. Install with: pip install ai-edge-litert"
                 ) from exc
 
         # load class list and model from HuggingFace if not provided as local paths
@@ -383,8 +383,8 @@ class BirdNETOccurrenceModel:
                 resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
             except ModuleNotFoundError as exc:
                 raise ModuleNotFoundError(
-                    "BirdNet requires tensorflow package to be installed. "
-                    "Install in your python environment with `pip install tensorflow`"
+                    "BirdNETOccurrenceModel requires the 'ai_edge_litert' package (or tensorflow), which is "
+                    "missing from the environment. Install with: pip install ai-edge-litert"
                 ) from exc
 
         self.version = str(version)

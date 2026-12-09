@@ -76,7 +76,7 @@ def tiny_detector():
 def mock_hub():
     """Patch the Hugging Face download to return a tiny FrameDetector"""
     with patch(
-        "bioacoustics_model_zoo.birdcode.FrameDetector.from_hf_hub",
+        "sound_event_detection.models.FrameDetector.from_hf_hub",
         side_effect=lambda *args, **kwargs: tiny_detector(),
     ) as mock:
         yield mock

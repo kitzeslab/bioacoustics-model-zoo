@@ -38,8 +38,16 @@ Models are registered using the `@register_bmz_model` decorator and exposed thro
 - `embed()` - Generate embeddings/features
 - `train()` - Fine-tune on custom datasets (for some models)
 
-#### Conditional Imports
-The `__init__.py` uses conditional imports to handle optional dependencies gracefully:
+#### Optional Dependencies
+Every model class is imported unconditionally in `__init__.py`, whatever is installed. Model modules
+never import optional packages at module level; they import them where they are used (typically in
+`__init__`), via `utils.require(module, install_hint, needed_by=...)`, which raises an informative
+ImportError. This keeps the real classes visible to docs tools and IDEs and registered in `list_models()`.
+Classes that must subclass an optional package's class (e.g. the BirdSet `transformers` subclasses) are
+built lazily by a cached factory function and exposed through a module-level `__getattr__`.
+`tests/test_conditional_imports.py` hides the optional packages and checks this holds.
+
+Optional dependencies by model:
 - TensorFlow models (Perch, YAMNet, SeparationModel) require `tensorflow`
 - BirdNET requires `ai-edge-litert` (TFLite)
 - HawkEars requires `timm` and `torchaudio`
@@ -77,7 +85,7 @@ Models support fine-tuning through:
 ### Resource Management
 - Manually-downloaded model checkpoints stored in `resources/` directory
 - Pre-trained models downloaded from HuggingFace Hub or TensorFlow Hub
-- Automatic fallback classes when dependencies are missing
+- Informative ImportError at model instantiation when optional dependencies are missing
 
 ## Development Notes
 
@@ -85,7 +93,7 @@ Models support fine-tuning through:
 1. Create model class in `bioacoustics_model_zoo/`
 2. Implement `predict()`, `embed()`, and optionally `train()` methods
 3. Add `@register_bmz_model` decorator
-4. Import in `__init__.py` with appropriate dependency checking
+4. Import in `__init__.py` unconditionally (import optional packages inside the model module where used, with `utils.require`)
 5. Add model to README.md model list
 
 ### Testing Strategy
@@ -108,7 +116,7 @@ The codebase supports multiple optional dependencies to avoid forcing users to i
 The model zoo is ready for PyPI release with the following features:
 - ✅ Model caching system implemented (`cache.py`) with OS-specific default locations
 - ✅ Unified model registration system with `@register_bmz_model` decorator
-- ✅ Comprehensive conditional import system for optional dependencies
+- ✅ Optional dependencies imported at use time, so all models import and register without them
 - ✅ Integration with OpenSoundscape for consistent APIs
 - ✅ Test suite covering major functionality
 - ✅ Poetry-based packaging configuration
