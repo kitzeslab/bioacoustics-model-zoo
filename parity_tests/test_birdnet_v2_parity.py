@@ -21,9 +21,21 @@ Known differences:
 - Resampler. Upstream resamples each 3 s segment with scipy.signal.resample (an
   FFT resample) and computes the final partial segment's length with Python's
   round(). BMZ's default, resample_type="soxr_hq", resamples each clip with
-  soxr. On resampled audio this changes logits by up to about 1 (0.17 for
-  logits > 0) and sigmoid scores by up to 0.04. Against a whole-file soxr_vhq
-  reference, BMZ's default clips differ by 0.03 logits and upstream's by 0.73,
+  soxr. On the test recordings this changes logits by up to about 1 (0.17 for
+  logits > 0) and sigmoid scores by up to 0.04; on real recordings at lower
+  sample rates the difference is larger.
+  On 21 Xeno-canto recordings (16 kHz: XC370051, XC377797, XC820293, XC956792,
+  XC1050718, XC1069266; 22.05 kHz: XC1143, XC1286, XC1372, XC112631,
+  XC282214, XC971940; 44.1 kHz: XC1046111, XC1070196, XC1078487, XC1091456,
+  XC1134120, XC1195205; 48 kHz: XC1187535, XC1194599, XC1198512), soxr_hq vs
+  upstream, max |diff| ("pos" = either side positive):
+      16 kHz:    logits 3.1 (pos 0.71), sigmoid 0.11; top-1 class differs
+                 on up to half the clips (XC820293)
+      22.05 kHz: logits 4.9 (pos 1.4; XC282214 at 12 s)
+      44.1 kHz:  logits 0.84 (pos 0.03)
+      48 kHz:    3e-5 (no resampling)
+  With resample_type="scipy" every recording matched to 4e-5.
+  Against a whole-file soxr_vhq reference, BMZ's default clips differ by 0.03 logits and upstream's by 0.73,
   so the FFT resample is the less accurate one. BMZ's
   `BirdNET_V2(resample_type="scipy")` resamples exactly like upstream;
   `test_scores_match_with_scipy_resampling` checks it on every recording, and

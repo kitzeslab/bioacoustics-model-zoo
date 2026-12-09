@@ -20,6 +20,18 @@ Known difference: the resampler. BMZ's default, resample_type="soxr_hq",
 resamples each clip with soxr; upstream uses an FFT resample per segment (see
 test_birdnet_v2_parity.py, which found the FFT resample to be the less accurate
 one). `BirdNET_V3(resample_type="scipy")` resamples exactly like upstream.
+On 21 Xeno-canto recordings (16 kHz: XC370051, XC377797, XC820293, XC956792,
+XC1050718, XC1069266; 22.05 kHz: XC1143, XC1286, XC1372, XC112631,
+XC282214, XC971940; 44.1 kHz: XC1046111, XC1070196, XC1078487, XC1091456,
+XC1134120, XC1195205; 48 kHz: XC1187535, XC1194599, XC1198512), soxr_hq vs
+upstream, max |diff| ("pos" = either side positive):
+    16 kHz:    sigmoid 0.35 (pos 0.35), logits 2.7; XC377797 at 21 s: BMZ 0.59,
+               upstream 0.23
+    22.05 kHz: sigmoid 0.17 (pos 0.05), logits 2.8; top-1 class differs on 4 of
+               13 clips of XC971940
+    44.1 kHz:  sigmoid 0.04 (pos 0.008), logits 0.74
+    48 kHz:    sigmoid 0.06 (pos 0.013), logits 0.54
+With resample_type="scipy" every recording matched to 3e-5.
 Tracked upstream in https://github.com/birdnet-team/BirdNET-Analyzer/issues/1116
 
 Corner cases (conftest.CORNER_CASES): a 0.2 s file, digital silence, stereo,

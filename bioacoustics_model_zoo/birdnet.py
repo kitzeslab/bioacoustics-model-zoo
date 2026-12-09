@@ -154,8 +154,10 @@ class BirdNET_V3(SpectrogramClassifier):
             - "scipy": each 3 s clip is resampled with `scipy.signal.resample` (an FFT
               resample), exactly as the upstream `birdnet` package and BirdNET-Analyzer
               3.x analysis do. Use this to reproduce their scores.
-            On resampled audio the two give different scores: by up to about
-            0.08 in sigmoid score (0.04 for scores > 0.5) in our tests. The
+            On resampled audio the two give different scores. On 21 Xeno-canto
+            recordings, sigmoid scores differed by up to 0.35 at 16 kHz (also
+            for scores > 0.5), 0.17 at 22.05 kHz and 0.06 at 44.1 and 48 kHz;
+            at 16 kHz one score crossed 0.5 (0.59 vs 0.23). The
             FFT resample treats each 3 s clip as periodic, which distorts the clip
             edges; soxr_hq is closer to a high-quality resample of the whole file.
             Audio already at 32 kHz is never resampled, so both give the same result.
@@ -281,8 +283,11 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
                 - "scipy": each 3 s clip is resampled with `scipy.signal.resample` (an FFT
                   resample), exactly as the upstream `birdnet` package and BirdNET-Analyzer
                   3.x analysis do as of Dec 9 2026. Use this to reproduce identical scores.
-                On resampled audio the two give different scores: by up to about
-                1 logit (0.17 for logits > 0) in our tests. The
+                On resampled audio the two give different scores. On 21 Xeno-canto
+                recordings, logits differed by up to 3.1 at 16 kHz (0.7 for
+                logits > 0), 4.9 at 22.05 kHz (1.4 for logits > 0) and 0.8 at
+                44.1 kHz, and the top class changed on up to half of the 3 s
+                clips of a 16 kHz recording. The
                 FFT resample treats each 3 s clip as periodic, which distorts the clip
                 edges; soxr_hq is closer to a high-quality resample of the whole file.
                 Audio already at 48 kHz is never resampled, so both give the same result.

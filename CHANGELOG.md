@@ -77,9 +77,17 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
   The two resamplers only differ for audio that is not already at the model's
   sample rate (48 kHz for BirdNET 2.4, 32 kHz for BirdNET 3.0), and the
-  difference can be large. On 22.05 kHz audio, scores differ by up to 1.0 logit
-  for BirdNET 2.4 and up to 0.08 in sigmoid score (0.2 logits on scores above
-  0.5) for BirdNET 3.0. The FFT resample treats each clip as periodic and is the
+  difference can be large. On 21 Xeno-canto recordings at 16, 22.05, 44.1 and
+  48 kHz:
+  - BirdNET 2.4: logits differ by up to 3.1 at 16 kHz (0.7 on logits above 0),
+    4.9 at 22.05 kHz (1.4 on logits above 0) and 0.8 at 44.1 kHz; sigmoid
+    scores by up to 0.11. The top class changed on up to half of the 3 s clips
+    of a 16 kHz recording.
+  - BirdNET 3.0: sigmoid scores differ by up to 0.35 at 16 kHz (also on scores
+    above 0.5; one score was 0.59 with soxr_hq and 0.23 with scipy), 0.17 at
+    22.05 kHz and 0.06 at 44.1 and 48 kHz.
+
+  The FFT resample treats each clip as periodic and is the
   less accurate of the two, so `"soxr_hq"` stays the default. Use `"scipy"`
   when you need results that match BirdNET-Analyzer. The discrepancy is
   tracked upstream in

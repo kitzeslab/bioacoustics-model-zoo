@@ -143,7 +143,7 @@ Differences found so far (details and numbers in each module's docstring):
 
 | Model | Difference | Size | Status |
 |---|---|---|---|
-| `BirdNET_V2`, `BirdNET_V3` | Resampler: BMZ default soxr_hq per clip; upstream `birdnet` scipy FFT per 3 s segment | V2: up to 1.0 logit (0.17 on positive scores); V3: up to 0.08 sigmoid (0.04 on scores > 0.5) at 22.05 kHz | `resample_type="scipy"` reproduces upstream exactly; [BirdNET-Analyzer#1116](https://github.com/birdnet-team/BirdNET-Analyzer/issues/1116) |
+| `BirdNET_V2`, `BirdNET_V3` | Resampler: BMZ default soxr_hq per clip; upstream `birdnet` scipy FFT per 3 s segment | Test file at 22.05 kHz: V2 up to 1.0 logit (0.17 on positive scores), V3 0.08 sigmoid (0.04 on scores > 0.5). 21 Xeno-canto recordings (IDs in the test docstrings): V2 up to 4.9 logits at 22.05 kHz and 3.1 at 16 kHz (1.4 on positive scores), top class changes; V3 up to 0.35 sigmoid at 16 kHz, also on scores > 0.5 | `resample_type="scipy"` reproduces upstream exactly; [BirdNET-Analyzer#1116](https://github.com/birdnet-team/BirdNET-Analyzer/issues/1116) |
 | `Perch`, `Perch2` | Files shorter than 5 s: `perch_hoplite` centers them in the window, BMZ padded at the end | 0.2 s file: v1 up to 9.2 logits (0.66 sigmoid, top class changes); v2 4.1 logits (0.69 sigmoid) | fixed: BMZ now centers short files and the final partial clip; identical |
 | `Perch`, `Perch2` | Stereo: `perch_hoplite` cannot process it (runs out of memory); BMZ mixes to mono | n/a | upstream limitation; tests give upstream the mono mix |
 | `Perch`, `Perch2` | Silence: `perch_hoplite` normalization leaves all-zero windows uninitialized | matched in our runs | upstream bug; not a BMZ issue |
