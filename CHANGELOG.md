@@ -151,6 +151,10 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 - Parity tests comparing `Perch2LiteRT` and `Perch2ONNX` (all four checkpoints)
   with `perch_hoplite` (`parity_tests/test_perch_v2_litert_parity.py` and
   `parity_tests/test_perch_v2_onnx_parity.py`).
+- Parity test comparing `BirdSetConvNeXT` and `BirdSetEfficientNetB1` with
+  BirdSet's own inference wrappers (`parity_tests/test_birdset_parity.py`;
+  needs a clone of BirdSet given as `BIRDSET_REPO`). Full clips match to
+  float32 precision on every test recording.
 - `Perch2ONNX` is now registered, so it appears in `bmz.list_models()`.
 
 ### Fixed
