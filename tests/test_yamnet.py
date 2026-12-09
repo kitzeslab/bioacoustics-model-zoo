@@ -113,4 +113,4 @@ def test_yamnet_missing_dependencies():
     with pytest.raises(ImportError) as exc_info:
         YAMNet()
     
-    assert "required" in str(exc_info.value).lower()
+    assert "requires" in str(exc_info.value).lower()

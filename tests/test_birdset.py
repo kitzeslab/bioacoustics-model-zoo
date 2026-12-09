@@ -95,8 +95,8 @@ def test_birdset_missing_dependencies():
     
     with pytest.raises(ImportError) as exc_info:
         BirdSetConvNeXT()
-    assert "required" in str(exc_info.value).lower()
+    assert "requires" in str(exc_info.value).lower()
     
     with pytest.raises(ImportError) as exc_info:
         BirdSetEfficientNetB1()
-    assert "required" in str(exc_info.value).lower()
+    assert "requires" in str(exc_info.value).lower()
