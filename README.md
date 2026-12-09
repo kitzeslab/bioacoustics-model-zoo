@@ -307,6 +307,25 @@ occurrence_model=BirdNETOccurrenceModel()
 occurrence_model.get_species_list(lat=37.419871, lon=-119.153168,week=34,threshold=.1)
 ```
 
+### [BirdNET+ Geomodel](https://github.com/birdnet-team/geomodel)
+
+Predict how likely each of 17,612 species (birds, mammals, amphibians, insects, reptiles and fish) is to be encountered at a location and week of the year. Version 4.0 (default) scores follow encounter rates (0.1 is about 0.3% of eBird checklists); 0.1 is the threshold the BirdNET team recommends. Version 3.0.3 is also available (`version="3.0.3"`, needs `onnxruntime`).
+
+Example:
+
+```python
+import bioacoustics_model_zoo as bmz
+geo = bmz.BirdNETGeomodel()
+
+# scores for every species: DataFrame with one row per query, one column per species
+scores = geo(42.44, -76.50, 20)  # Ithaca, NY, week 20 (weeks 1-48, four per month)
+scores = geo([42.44, 51.51], [-76.50, -0.13], [20, 20])  # many queries in one pass
+scores = geo(42.44, -76.50)  # week=None: year-round (max over the 48 weeks)
+
+# species with score >= 0.1, sorted; arrays of lat/lon/week give a list of DataFrames
+species = geo.get_species_list(42.44, -76.50, 20)
+```
+
 ### [BirdCODE](https://github.com/earthspecies/sound-event-detection)
 
 Earth Species Project's BirdCODE sound event detection model

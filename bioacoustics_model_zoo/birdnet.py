@@ -25,7 +25,7 @@ BIRDNET_HF_HANDLES = {
         "repo_id": "sammlapp/BirdNET_v2.4",
         "tflite_FP16_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP16.tflite",
         "tflite_FP32_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite",
-        "tflite_FP16_metamodel": "V2.4/BirdNET_GLOBAL_6K_V2.4_MData_Model_FP16.tflite",
+        "tflite_FP32_metamodel": "V2.4/geomodel_v2.4_2024_model-fp32.tflite",
         "labels": "V2.4/BirdNET_GLOBAL_6K_V2.4_Labels.txt",
         "tf_model": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model",
     },
@@ -460,9 +460,12 @@ class BirdNET(BirdNET_V2):
 class BirdNETOccurrenceModel:
     """Predict probability of bird species at week, lat, lon
 
+    This class implements the BirdNET 2.4 meta-model. The newer BirdNET+ Geomodel
+    (v4.0, 17,612 species) is implemented separately as `BirdNETGeomodel`.
+
     based on eBird checklist data
 
-    adapted from BirdNET-Analyzer occurrence meta-model on GitHub
+    adapted from BirdNET-Analyzer occurrence meta-model v2.4 on GitHub
 
     Args:
         version: BirdNET version to use for meta-model.
@@ -530,7 +533,7 @@ class BirdNETOccurrenceModel:
         if checkpoint_path is None:
             model_path = huggingface_hub.hf_hub_download(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
-                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP16_metamodel"],
+                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP32_metamodel"],
             )
         else:
             model_path = Path(checkpoint_path).resolve()
@@ -546,17 +549,23 @@ class BirdNETOccurrenceModel:
         self.input_layer_index = self.interpreter.get_input_details()[0]["index"]
         self.output_layer_index = self.interpreter.get_output_details()[0]["index"]
 
-    def species_probabilities(self, lat, lon, week):
+    def species_probabilities(self, lat, lon, week=None):
         """Predicts the probability for each species at lat/lon/week.
 
         Args:
-            lat: The latitude.
-            lon: The longitude.
-            week: The week of the year [1-48]. Use -1 for yearlong.
+            lat: The latitude, in [-90, 90].
+            lon: The longitude, in [-180, 180].
+            week: The week of the year [1-48]. None (default) or -1 for year-round.
+                (The model treats any week <= 0 as year-round.)
 
         Returns:
-            A list of probabilities for all species.
+            An array of relative probabilities, one per class (in the order of `.classes`).
         """
+        if lat is None or lon is None:
+            raise ValueError(f"lat and lon are required; got lat={lat}, lon={lon}")
+        # the model takes week -1 to mean year-round
+        if week is None:
+            week = -1
 
         # Prepare mdata as sample
         sample = np.expand_dims(np.array([lat, lon, week], dtype="float32"), 0)
@@ -569,9 +578,9 @@ class BirdNETOccurrenceModel:
 
     def get_species_list(
         self,
-        lat=-1,
-        lon=-1,
-        week=-1,
+        lat,
+        lon,
+        week=None,
         threshold=0.03,
     ):
         """Predicts the species list at the coordinates and week of year, based on occurrence threshold
@@ -580,27 +589,43 @@ class BirdNETOccurrenceModel:
 
         Note that the probability is relative to the most common species rather than absolute occurrence rate.
 
+        Pass lat=None and lon=None to return the full species list without filtering.
+
         Args:
-            lat (float, optional): Latitude of the location for species filtering. Defaults to -1 (no filtering by location).
-            lon (float, optional): Longitude of the location for species filtering. Defaults to -1 (no filtering by location).
-            week (int, optional): Week of the year for species filtering. Defaults to -1 (no filtering by time).
+            lat (float or None): Latitude of the location for species filtering.
+                None (with lon=None) for no filtering by location.
+            lon (float or None): Longitude of the location for species filtering.
+                None (with lat=None) for no filtering by location.
+            week (int, optional): Week of the year [1-48] for species filtering.
+                Defaults to None (year-round). The value -1 is also accepted for year-round.
             threshold (float, optional): Species frequency threshold for filtering. Defaults to 0.03.
 
         Returns:
-            A sorted dataframe with columns: scientific_name, common_name, probability
+            A dataframe with columns: scientific_name, common_name, relative_probability,
+            sorted by relative_probability (descending). With lat=lon=None, every class
+            is returned in label order, with relative_probability NaN.
         """
-        # Make species probability prediction
-        species_probs = self.species_probabilities(lat, lon, week)
-
         species_df = pd.DataFrame(
             {
                 "scientific_name": self.scientific_names,
                 "common_name": self.common_names,
-                "relative_probability": species_probs,
             }
         )
 
-        # Apply threshold
+        if lat is None and lon is None:
+            # no location: return the entire species list, unscored
+            species_df["relative_probability"] = np.nan
+            return species_df
+        if lat is None or lon is None:
+            raise ValueError(
+                "Pass both lat and lon, or neither (lat=None, lon=None) for every class; "
+                f"got lat={lat}, lon={lon}"
+            )
+
+        # Make species probability prediction
+        species_df["relative_probability"] = self.species_probabilities(lat, lon, week)
+
+        # filter species to the occurrence threshold
         filtered_df = species_df[species_df["relative_probability"] >= threshold]
 
         # Sort by relative probability and return

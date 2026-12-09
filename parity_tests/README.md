@@ -34,17 +34,13 @@ package is missing is skipped.
 | `test_perch_v1_parity.py` | `Perch` (versions 8 and 4) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) | Native rate: 5e-5 logits. Resampled: up to 5e-3 logits. 0.2 s file and silence identical |
 | `test_hawkears1_parity.py` | `HawkEars`, `HawkEars_Low_Band`, `HawkEars_Embedding`, `HawkEars_v010` | [HawkEars1](https://github.com/jhuus/HawkEars1) repository code at each tested tag (`analyze.py` inference path) | a clone of HawkEars1, given as `HAWKEARS1_REPO=/path/to/HawkEars1`, and `pytorch-lightning` | Full clips: 2.1e-4 in scores at 32, 44.1 and 48 kHz, 2.8e-2 at 22.05 kHz. Clips past the end of the file: up to 3.5e-2 |
 | `test_birdcode_parity.py` | `BirdCODE` | [`sound_event_detection`](https://github.com/earthspecies/sound-event-detection) `FrameDetector.run()` | none beyond BMZ's BirdCODE requirement | Native rate: 4e-6 in frame scores. Resampled: up to 2.2e-3 (BMZ resamples per clip) |
+| `test_birdnet_occurrence_parity.py` | `BirdNETOccurrenceModel` | [`birdnet`](https://github.com/birdnet-team/birdnet) geo model 2.4 (TFLite; what BirdNET-Analyzer 3.x runs) | `pip install birdnet` | None: 0 in scores on every query; species lists identical. No audio: compares (lat, lon, week) queries |
+| `test_birdnet_geomodel_parity.py` | `BirdNETGeomodel` (V4.0; TorchScript, and ONNX via `checkpoint_path`) | [geomodel](https://github.com/birdnet-team/geomodel) `predict.py` at tag v4.0, on the release `FP32.pt` checkpoint | a clone of geomodel, given as `GEOMODEL_REPO=/path/to/geomodel` | None: 3.2e-6 in scores (TorchScript), 2.4e-6 (ONNX); species lists at 0.1 identical. No audio: compares (lat, lon, week) queries |
 | `test_birdset_parity.py` | `BirdSetConvNeXT`, `BirdSetEfficientNetB1` | [BirdSet](https://github.com/DBD-research-group/BirdSet) `ConvNextBirdSet` / `EfficientNetBirdSet` (`preprocess()` then forward, per 5 s clip, as BirdSet's inference tutorial) | a clone of BirdSet, given as `BIRDSET_REPO=/path/to/BirdSet` (the test loads only the inference files from it; the `birdset` package itself does not import on Python ≥ 3.11) | Full clips: 1.3e-5 logits, embeddings 3e-7 relative (ConvNeXT identical), every recording. Trailing partial clip of resampled files: ConvNeXT 0.049 logits at 22.05 kHz, 0.004 at 44.1/48 kHz; none on scores > 0.5 |
 
 ### Models without a parity test yet
 
-In the order they will be done:
-
-| BMZ model | Planned upstream reference |
-|---|---|
-| `BirdNETOccurrenceModel` | BirdNET-Analyzer meta (location) model |
-
-Also without a parity test, not yet scheduled: `BatDetect2`, `SeparationModel`,
+Not yet scheduled: `BatDetect2`, `SeparationModel`,
 `YAMNet`, `HumpbackWhale`, `MultiSpeciesWhale`. `RanaSierraeCNN` needs none:
 the BMZ copy is its original release.
 
@@ -147,10 +143,13 @@ Differences found so far (details and numbers in each module's docstring):
 | `Perch`, `Perch2` | Stereo: `perch_hoplite` cannot process it (runs out of memory); BMZ mixes to mono | n/a | upstream limitation; tests give upstream the mono mix |
 | `Perch`, `Perch2` | Silence: `perch_hoplite` normalization leaves all-zero windows uninitialized | matched in our runs | upstream bug; not a BMZ issue |
 | `Perch2LiteRT`, `Perch2ONNX` | Short files and final clip padded at the end, not centered; `Perch2ONNX` also resampled with soxr_hq instead of polyphase | ONNX embeddings up to 0.37 (0.2 s file), 0.04 (44.1/48 kHz) | fixed: same preprocessing as `Perch2`; logits within 1.4e-4 at 32 kHz |
+| `BirdNETOccurrenceModel` | Checkpoint: BMZ downloaded BirdNET-Analyzer's original 2.4 meta-model (June 2023); Analyzer replaced it in January 2024 without a version bump, and upstream `birdnet` uses the FP32 version of the newer model | Scores up to 0.9994; at threshold 0.03, Ithaca week 20 gave 119 vs 132 species, the poles 13 vs 43 | fixed: BMZ downloads upstream's FP32 file; identical |
+| `BirdNETOccurrenceModel` | No location: `get_species_list(lat=None, lon=None)` returns every class unscored (as BirdNET-Analyzer 2.x did for -1/-1); upstream `birdnet` requires a location | n/a | intentional |
 | `BirdSetConvNeXT`, `BirdSetEfficientNetB1` | Trailing partial clip of a resampled file: BMZ zero-pads before resampling, BirdSet after | ConvNeXT up to 0.049 logits (22.05 kHz), none on scores > 0.5; full clips identical to float32 precision | accepted |
 | `BirdSetConvNeXT`, `BirdSetEfficientNetB1` | PowerToDB's 80 dB floor is relative to the max of the whole tensor: BMZ applies it per clip; upstream's `preprocess()` given a batch of clips applies it per batch | not measured; the test calls upstream one clip at a time | upstream behavior |
 | `BirdSetEfficientNetB1` | Clips that are mostly digital silence (zero-padded trailing clip, all-zero file) give logits of −5e5 to −3e7 and embedding values up to 8.5e5, in both BMZ and upstream | sigmoid scores 0 | upstream model behavior; tolerances are relative to max \|upstream\| |
 | `HawkEars2` | none (0.2 s file skipped by both) | 0 | |
+| `BirdNETGeomodel` | Year-round: a V4.0 export reads week -1/0 as week 47/48; BMZ (like `predict.py`) takes the max over weeks 1-48 | n/a | handled: BMZ never passes -1/0 to the model |
 | `BirdCODE`, `BirdMixIT` | none beyond per-clip vs whole-file resampling (BirdCODE) | ≤ 2e-3 | |
 
 ## Adding a parity test

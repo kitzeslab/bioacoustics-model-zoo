@@ -8,6 +8,48 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ### Changed
 
+- **`BirdNETGeomodel` now loads BirdNET+ Geomodel V4.0 by default, and has a new
+  API.** V4.0 scores 17,612 species of the BirdNET taxonomy (V3.0.3: 12,314) and its
+  scores follow encounter rates (a score of 0.1 is about 0.3% of eBird checklists);
+  V3 scored anything ever recorded nearby close to 1. BMZ runs the release's
+  TorchScript export, so `onnxruntime` is no longer needed (except for
+  `version="3.0.3"`, still available). Scores match the geomodel repository's
+  `predict.py` to within 4e-6.
+  - `geo(lat, lon, week=None)` now returns every species' score, unfiltered: a
+    DataFrame with one row per query (indexed by lat, lon, week) and one column per
+    species (`geo.classes`, scientific names). lat, lon and week can be arrays, and
+    are scored in one pass. It used to return a filtered, sorted species list.
+  - New `get_species_list(lat, lon, week=None, threshold=0.1)` returns that list:
+    columns species_id, scientific_name, common_name, probability, sorted. 0.1 is
+    the BirdNET team's recommended threshold for V4.0 (the old `min_probability`
+    default was 0.05). Arrays of lat/lon/week give a list of DataFrames;
+    `lat=None, lon=None` gives every species with probability NaN.
+  - `week=None` (the default), -1 or 0 now means year-round: the maximum score over
+    the 48 weeks, as in the geomodel's `predict.py`. Previously the week was passed
+    to the model as given, and a V4.0 model reads week -1 or 0 as week 47 or 48.
+  - lat, lon and week are checked: lat in [-90, 90], lon in [-180, 180], week 1-48
+    (or None, -1, 0).
+  - The species id column is now `species_id` (was `ebird_code`; the ids are
+    BirdNET ids in V4.0 and GBIF taxon keys in V3.0.3, not eBird codes).
+  - New `checkpoint_path` and `label_path` arguments, for a local TorchScript `.pt`
+    or `.onnx` file.
+  - `BirdNETGeomodel` is now registered, so it appears in `list_models()`.
+- **`BirdNETOccurrenceModel` now uses the current BirdNET 2.4 occurrence (meta)
+  model.** BMZ used to download BirdNET-Analyzer's original 2.4 meta-model from
+  June 2023. BirdNET-Analyzer replaced that model in January 2024 with a retrained,
+  larger network but kept the 2.4 version number. BMZ now downloads the FP32 file that the
+  upstream `birdnet` package and BirdNET-Analyzer 3.x use, and its scores match
+  upstream exactly. Results from a default `BirdNETOccurrenceModel()` will change:
+  scores differed by up to 0.9994, and species lists at the default threshold of
+  0.03 differed (for example 119 vs 132 species at Ithaca, NY in week 20, and 200
+  vs 255 year-round).
+- **`BirdNETOccurrenceModel.get_species_list()`: `lat` and `lon` are now required, and
+  `week` defaults to `None` (year-round).** Pass `lat=None, lon=None` to get every
+  class without thresholding (relative_probability is NaN), as BirdNET-Analyzer 2.x
+  did with -1/-1. Previously lat, lon and week defaulted to -1, which ran the model
+  at latitude -1, longitude -1 (a point in the Gulf of Guinea) and filtered by those
+  scores. `week=-1` is still accepted for year-round.
+
 - **`BirdNET_V2` now loads the FP32 TFLite checkpoint by default, instead of FP16.**
   FP32 is the checkpoint that the upstream `birdnet` package and BirdNET-Analyzer
   use, so BMZ's default scores now match theirs. Predictions and embeddings from a
@@ -183,6 +225,8 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ### Removed
 
+- `BirdNETGeomodel.batched_predict()`. Pass arrays of lat, lon and week to
+  `geo(lat, lon, week)` or `geo.get_species_list(lat, lon, week)` instead.
 - The `cache_dir` argument of `BirdNETOccurrenceModel`, which was never used:
   downloads are cached by `huggingface_hub`. Passing it now raises a
   `TypeError`; drop the argument.

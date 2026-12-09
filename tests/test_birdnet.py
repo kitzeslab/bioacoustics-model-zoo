@@ -99,6 +99,69 @@ class TestBirdNETDeprecatedAlias:
         assert list(loaded.classes) == ["a", "b"]
 
 
+@pytest.mark.skipif(SKIP_BIRDNET2, reason="BirdNET dependencies not available")
+@pytest.mark.slow
+class TestBirdNETOccurrenceModel:
+    """Real BirdNET 2.4 occurrence (meta) model, downloaded from HF.
+    Agreement with upstream `birdnet` is checked in parity_tests/."""
+
+    @pytest.fixture(scope="class")
+    def model(self):
+        from bioacoustics_model_zoo import BirdNETOccurrenceModel
+
+        return BirdNETOccurrenceModel()
+
+    def test_species_probabilities(self, model):
+        p = model.species_probabilities(42.44, -76.5, 20)
+        assert p.shape == (len(model.classes),) == (6522,)
+        assert np.isfinite(p).all() and (p >= 0).all() and (p <= 1).all()
+
+    def test_week_none_is_year_round(self, model):
+        year_round = model.species_probabilities(42.44, -76.5, -1)
+        assert np.isfinite(year_round).all()
+        np.testing.assert_array_equal(
+            model.species_probabilities(42.44, -76.5), year_round
+        )
+        np.testing.assert_array_equal(
+            model.species_probabilities(42.44, -76.5, None), year_round
+        )
+        pd.testing.assert_frame_equal(
+            model.get_species_list(42.44, -76.5),
+            model.get_species_list(42.44, -76.5, week=-1),
+        )
+
+    def test_species_probabilities_requires_location(self, model):
+        with pytest.raises(ValueError):
+            model.species_probabilities(None, None, 20)
+
+    def test_species_list_thresholded_and_sorted(self, model):
+        df = model.get_species_list(42.44, -76.5, week=20, threshold=0.1)
+        assert list(df.columns) == [
+            "scientific_name",
+            "common_name",
+            "relative_probability",
+        ]
+        assert 0 < len(df) < 6522
+        assert (df.relative_probability >= 0.1).all()
+        assert df.relative_probability.is_monotonic_decreasing
+
+    def test_species_list_no_location(self, model):
+        for kwargs in ({}, {"week": 20}, {"threshold": 0.5}):
+            df = model.get_species_list(None, None, **kwargs)
+            assert len(df) == 6522, kwargs
+            assert df.relative_probability.isna().all(), kwargs
+        assert list(df.scientific_name) == model.scientific_names
+
+    @pytest.mark.parametrize("lat, lon", [(42.44, None), (None, -76.5)])
+    def test_species_list_one_coordinate_raises(self, model, lat, lon):
+        with pytest.raises(ValueError, match="both lat and lon"):
+            model.get_species_list(lat, lon)
+
+    def test_species_list_requires_lat_lon(self, model):
+        with pytest.raises(TypeError):
+            model.get_species_list()
+
+
 def test_birdnet2_missing_dependencies():
     """Without tensorflow and ai_edge_litert, the package still imports,
     BirdNET_V2 / BirdNETOccurrenceModel raise an informative ImportError, and the

@@ -36,6 +36,7 @@ EXPECTED_MODELS = [
     "BirdNET_V2",
     "BirdNET_V3",
     "BirdNETOccurrenceModel",
+    "BirdNETGeomodel",
     "Perch",
     "Perch2",
     "Perch2LiteRT",
