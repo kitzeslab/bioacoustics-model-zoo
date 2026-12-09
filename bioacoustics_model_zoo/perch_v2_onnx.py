@@ -2,9 +2,11 @@ import huggingface_hub
 import pandas as pd
 from opensoundscape import ONNXModel
 from opensoundscape.preprocess.actions import Action
-from opensoundscape import Audio
-
-from bioacoustics_model_zoo.utils import perch_normalize
+from bioacoustics_model_zoo.utils import (
+    CenteredAudioTrim,
+    perch_normalize,
+    register_bmz_model,
+)
 
 PERCH2_ONNX_HF_HANDLES = {
     "with_classifier": {
@@ -18,10 +20,13 @@ PERCH2_ONNX_HF_HANDLES = {
         "no_dft_checkpoint": "perch_v2_no_dft_embedding_only.onnx",
     },
 }
+
+
+@register_bmz_model
 class Perch2ONNX(ONNXModel):
-    def __init__(self,headless=False,no_dft=True):
+    def __init__(self, headless=False, no_dft=True):
         """Initialize Perch V2 ONNX model, downloading checkpoint from HuggingFace
-        
+
         Args:
             headless (bool): If True, load the model without the classifier head
                 for efficient embedding workflows.
@@ -47,13 +52,27 @@ class Perch2ONNX(ONNXModel):
             )
             classes = pd.read_csv(labels_path).values[:, 0].tolist()
         # Note: this will require onnx runtime in the environment
-        super().__init__(onnx_model_path=model_path, sample_rate=32000, sample_duration=5.0, classes=classes, class_outputs_key="label")
-        self.add_channel_dim=False
-        self.embedding_outputs_key = 'embedding'
+        super().__init__(
+            onnx_model_path=model_path,
+            sample_rate=32000,
+            sample_duration=5.0,
+            classes=classes,
+            class_outputs_key="label",
+        )
+        self.add_channel_dim = False
+        self.embedding_outputs_key = "embedding"
         self.embedding_size = 1536
-        
-        # specify preprocessing
-        normalize_action = Action(perch_normalize, peak_level=0.25)
-        self.preprocessor.insert_action('normalize', normalize_action)
 
-    
+        # specify preprocessing to match Perch / perch_hoplite (as in Perch2):
+        # resample with librosa's polyphase resampler
+        self.preprocessor.pipeline["load_audio"].params["resample_type"] = "polyphase"
+
+        # center audio shorter than the 5 s window (librosa pad_center) rather than
+        # padding at the end, for short files and the final clip with final_clip="extend"
+        self.preprocessor.pipeline["trim_audio"] = CenteredAudioTrim(
+            target_duration=self.preprocessor.sample_duration
+        )
+
+        # remove the mean, then peak-normalize each clip to 0.25
+        normalize_action = Action(perch_normalize, peak_level=0.25)
+        self.preprocessor.insert_action("normalize", normalize_action)

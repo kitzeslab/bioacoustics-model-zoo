@@ -12,6 +12,7 @@ from bioacoustics_model_zoo.tensorflow_wrapper import (
 )
 from bioacoustics_model_zoo.utils import (
     AudioSampleArrayDataloader,
+    CenteredAudioTrim,
     perch_normalize,
     register_bmz_model,
 )
@@ -102,7 +103,9 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
         )
 
         # download the model from HuggingFace or load from cache
-        model_path = huggingface_hub.hf_hub_download(repo_id="justinchuby/Perch-onnx", filename="perch_v2.tflite")
+        model_path = huggingface_hub.hf_hub_download(
+            repo_id="justinchuby/Perch-onnx", filename="perch_v2.tflite"
+        )
 
         self.tf_model = Interpreter(
             model_path=model_path,
@@ -125,6 +128,13 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
 
         # match the resampling method used by Perch / HopLite repo
         self.preprocessor.pipeline["load_audio"].params["resample_type"] = "polyphase"
+
+        # perch_hoplite centers audio shorter than the 5 s window (librosa pad_center)
+        # rather than padding at the end; do the same for short files and for the
+        # final clip with final_clip="extend"
+        self.preprocessor.pipeline["trim_audio"] = CenteredAudioTrim(
+            target_duration=self.preprocessor.sample_duration
+        )
 
         # remove the mean then normalize each sample to peak=0.25 to match Perch / HopLite repo preprocessing
         self.preprocessor.insert_action(

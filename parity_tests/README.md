@@ -29,6 +29,8 @@ package is missing is skipped.
 | `test_hawkears2_parity.py` | `HawkEars2` | [`hawkears`](https://github.com/jhuus/HawkEars) `analyze()` | none beyond BMZ's `hawkears2` extra |
 | `test_bird_mixit_parity.py` | `BirdMixIT` | Google's bird MixIT TF checkpoints via BMZ `SeparationModel` | `tensorflow`, `safetensors`, and the TF checkpoints in `resources/bird_mixit_model_checkpoints/` (see module docstring) |
 | `test_birdnet_v2_parity.py` | `BirdNET_V2` | [`birdnet`](https://github.com/birdnet-team/birdnet) (TFLite backend; what BirdNET-Analyzer 3.x runs) | `pip install birdnet` |
+| `test_perch_v2_litert_parity.py` | `Perch2LiteRT` | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) (Kaggle SavedModel) | `pip install perch-hoplite ai-edge-litert` (also needs `tensorflow`) |
+| `test_perch_v2_onnx_parity.py` | `Perch2ONNX` (all 4 checkpoints: dft/no_dft, with/without classifier) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) (Kaggle SavedModel) | `pip install perch-hoplite onnxruntime` (also needs `tensorflow`) |
 | `test_perch_v1_parity.py` | `Perch` (versions 8 and 4) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) |
 | `test_birdcode_parity.py` | `BirdCODE` | [`sound_event_detection`](https://github.com/earthspecies/sound-event-detection) `FrameDetector.run()` | none beyond BMZ's BirdCODE requirement |
 
@@ -39,7 +41,6 @@ In the order they will be done:
 | BMZ model | Planned upstream reference |
 |---|---|
 | `HawkEars`, `HawkEars_Low_Band`, `HawkEars_Embedding`, `HawkEars_v010` | [HawkEars1](https://github.com/jhuus/HawkEars1) repository code at the matching tag (`analyze.py` inference path) |
-| `Perch2LiteRT` | `perch_hoplite`, as for `Perch2` |
 | `BirdSetConvNeXT` | BirdSet's Hugging Face checkpoint and preprocessing |
 | `BirdSetEfficientNetB1` | BirdSet's Hugging Face checkpoint and preprocessing |
 | `BirdNETOccurrenceModel` | BirdNET-Analyzer meta (location) model |
@@ -146,6 +147,7 @@ Differences found so far (details and numbers in each module's docstring):
 | `Perch`, `Perch2` | Files shorter than 5 s: `perch_hoplite` centers them in the window, BMZ padded at the end | 0.2 s file: v1 up to 9.2 logits (0.66 sigmoid, top class changes); v2 4.1 logits (0.69 sigmoid) | fixed: BMZ now centers short files and the final partial clip; identical |
 | `Perch`, `Perch2` | Stereo: `perch_hoplite` cannot process it (runs out of memory); BMZ mixes to mono | n/a | upstream limitation; tests give upstream the mono mix |
 | `Perch`, `Perch2` | Silence: `perch_hoplite` normalization leaves all-zero windows uninitialized | matched in our runs | upstream bug; not a BMZ issue |
+| `Perch2LiteRT`, `Perch2ONNX` | Short files and final clip padded at the end, not centered; `Perch2ONNX` also resampled with soxr_hq instead of polyphase | ONNX embeddings up to 0.37 (0.2 s file), 0.04 (44.1/48 kHz) | fixed: same preprocessing as `Perch2`; logits within 1.4e-4 at 32 kHz |
 | `HawkEars2` | none (0.2 s file skipped by both) | 0 | |
 | `BirdCODE`, `BirdMixIT` | none beyond per-clip vs whole-file resampling (BirdCODE) | ≤ 2e-3 | |
 
