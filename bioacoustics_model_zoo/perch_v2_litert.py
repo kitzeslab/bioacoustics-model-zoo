@@ -186,14 +186,14 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
         samples,
         progress_bar=True,
         wandb_session=None,
-        return_values=("label", "embedding", "spatial_embedding", "spectrogram"),
+        targets=("label", "embedding", "spatial_embedding", "spectrogram"),
         return_dfs=True,
         **dataloader_kwargs,
     ):
         """
         Run inference on a list of samples, returning all selected outputs as a dictionary
 
-        use "custom_classifier" in return_values to get outputs from the
+        use "custom_classifier" in targets to get outputs from the
         custom classifier head (self.network)
 
         wraps self.predict_dataloader() and self.__call__() to run the model on
@@ -203,7 +203,7 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
             samples: list of file paths, OR pd.DataFrame with index containing audio file paths
             progress_bar: bool, if True, shows a progress bar with tqdm [default: True]
             wandb_session: wandb.Session object, if provided, logs progress
-            return_values: tuple(str,): select from 'label', 'embedding',
+            targets: tuple(str,): select from 'label', 'embedding',
                 'spatial_embedding', 'spectrogram', 'custom_classifier'
                 [default: ('label','embedding','spatial_embedding','spectrogram')]
                 Include any combination of the following:
@@ -218,7 +218,7 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
             **dataloader_kwargs: additional keyword arguments passed to the dataloader such
                 as batch_size, num_workers, etc.
 
-        Returns: dictionary with content depending on return_values and return_dfs arguments:
+        Returns: dictionary with content depending on targets and return_dfs arguments:
             - 'label': pd.DataFrame or np.array of per-clip logits on species classes
                 shape: (num_clips, num_classes)
             - 'embedding': pd.DataFrame or np.array of per-clip 1D feature vectors
@@ -237,7 +237,7 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
             dataloader=dataloader,
             wandb_session=wandb_session,
             progress_bar=progress_bar,
-            return_values=return_values,
+            targets=targets,
         )
 
         # optionally put 1D outputs in DataFrames with multi-index ('file','start_time','end_time')
