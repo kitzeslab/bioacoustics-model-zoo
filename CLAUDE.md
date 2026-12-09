@@ -17,18 +17,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `poetry add <package>` - Add new dependency
 - `pip install -e .` - Install package in development mode
 
-### BirdSet Subproject (in src/birdset/)
-- `python train.py` - Train BirdSet models using Hydra configs
-- `python eval.py` - Evaluate trained models
-- `python eval.py experiment=local/DT_example` - Run specific experiment configs
-
 ## Project Architecture
 
 ### High-Level Structure
-This is a bioacoustics model zoo that provides pre-trained models for bird and other animal sound classification. The repository contains two main components:
-
-1. **Main Model Zoo** (`bioacoustics_model_zoo/`) - Collection of wrapped pre-trained models with unified API
-2. **BirdSet Integration** (`src/birdset/`) - Research framework for training and evaluating bird classification models (author note: incorrect - focus is just on point 1 here)
+This is a bioacoustics model zoo that provides pre-trained models for bird and other animal sound classification: a collection of wrapped pre-trained models with a unified API, in `bioacoustics_model_zoo/`.
 
 ### Model Zoo Architecture
 
@@ -63,10 +55,9 @@ Optional dependencies by model:
 - **RanaSierraeCNN**: Frog vocalization detector
 
 ### BirdSet Integration
-The `src/birdset/` directory contains a full BirdSet research framework alongside the model zoo. The `bioacoustics_model_zoo/bmz_birdset/` directory contains the integration layer:
+The `bioacoustics_model_zoo/bmz_birdset/` directory wraps BirdSet's pre-trained models (https://github.com/DBD-research-group/BirdSet):
 - `bmz_birdset_convnext.py` and `bmz_birdset_efficientnetB1.py` implement BirdSet pre-trained models
 - `birdset_preprocessing.py` handles data preprocessing for BirdSet models
-- Config files provide model loading specifications
 
 ### Model Integration Patterns
 
