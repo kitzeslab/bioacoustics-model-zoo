@@ -193,6 +193,10 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 - Parity tests comparing `Perch2LiteRT` and `Perch2ONNX` (all four checkpoints)
   with `perch_hoplite` (`parity_tests/test_perch_v2_litert_parity.py` and
   `parity_tests/test_perch_v2_onnx_parity.py`).
+- Parity test comparing `SeparationModel` with Google's `process_wav.py`
+  (`parity_tests/test_separation_model_parity.py`; needs a clone of
+  google-research/sound-separation given as `SOUND_SEPARATION_REPO`). Separated
+  audio is identical for the 4- and 8-source checkpoints.
 - Parity test comparing `BirdSetConvNeXT` and `BirdSetEfficientNetB1` with
   BirdSet's own inference wrappers (`parity_tests/test_birdset_parity.py`;
   needs a clone of BirdSet given as `BIRDSET_REPO`). Full clips match to

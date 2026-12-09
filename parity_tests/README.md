@@ -37,12 +37,13 @@ package is missing is skipped.
 | `test_birdnet_occurrence_parity.py` | `BirdNETOccurrenceModel` | [`birdnet`](https://github.com/birdnet-team/birdnet) geo model 2.4 (TFLite; what BirdNET-Analyzer 3.x runs) | `pip install birdnet` | None: 0 in scores on every query; species lists identical. No audio: compares (lat, lon, week) queries |
 | `test_birdnet_geomodel_parity.py` | `BirdNETGeomodel` (V4.0; TorchScript, and ONNX via `checkpoint_path`) | [geomodel](https://github.com/birdnet-team/geomodel) `predict.py` at tag v4.0, on the release `FP32.pt` checkpoint | a clone of geomodel, given as `GEOMODEL_REPO=/path/to/geomodel` | None: 3.2e-6 in scores (TorchScript), 2.4e-6 (ONNX); species lists at 0.1 identical. No audio: compares (lat, lon, week) queries |
 | `test_birdset_parity.py` | `BirdSetConvNeXT`, `BirdSetEfficientNetB1` | [BirdSet](https://github.com/DBD-research-group/BirdSet) `ConvNextBirdSet` / `EfficientNetBirdSet` (`preprocess()` then forward, per 5 s clip, as BirdSet's inference tutorial) | a clone of BirdSet, given as `BIRDSET_REPO=/path/to/BirdSet` (the test loads only the inference files from it; the `birdset` package itself does not import on Python ≥ 3.11) | Full clips: 1.3e-5 logits, embeddings 3e-7 relative (ConvNeXT identical), every recording. Trailing partial clip of resampled files: ConvNeXT 0.049 logits at 22.05 kHz, 0.004 at 44.1/48 kHz; none on scores > 0.5 |
+| `test_separation_model_parity.py` | `SeparationModel` (4 and 8 sources) | Google's [sound-separation](https://github.com/google-research/sound-separation) `process_wav.py` and `inference.py` | `tensorflow`, the TF checkpoints (as for `test_bird_mixit_parity.py`), and a clone of sound-separation, given as `SOUND_SEPARATION_REPO=/path/to/sound-separation` | None: 0 in separated audio on every recording; 1 LSB in the written 16-bit WAVs |
 | `test_whale_parity.py` | `HumpbackWhale`, `MultiSpeciesWhale` | the Kaggle SavedModels' own `score` signature, on the whole file | none beyond BMZ's requirements (`tensorflow`, `kagglehub`) | HumpbackWhale: 6e-5 logits. MultiSpeciesWhale: 1.1e-4 logits. No score > 0.5 on the test audio (no whales) |
+| `test_yamnet_parity.py` | `YAMNet` | the original [YAMNet code](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet) and `yamnet.h5` weights | a clone of tensorflow/models with `yamnet.h5` downloaded into it, given as `YAMNET_REPO=/path/to/models` (see module docstring), and `pip install tf_keras resampy` (also needs `tensorflow`, `kagglehub`) | With `resample_type="kaiser_best"`: 8e-5 scores everywhere. Default soxr_hq: 0.13 (0.081 on scores > 0.5). Which frames are returned, and their start times, differ: see Known differences |
 
 ### Models without a parity test yet
 
-Not yet scheduled: `BatDetect2`, `SeparationModel`,
-`YAMNet`. `RanaSierraeCNN` needs none:
+Not yet scheduled: `BatDetect2`. `RanaSierraeCNN` needs none:
 the BMZ copy is its original release.
 
 Run all parity tests, or one model's:
@@ -153,6 +154,11 @@ Differences found so far (details and numbers in each module's docstring):
 | `HumpbackWhale` | Upstream's `score` rounds the hop down to a multiple of 0.03 s, so its 1 s hop is 0.99 s; BMZ's `clip_step=1.0` is exactly 1 s | up to 1.2 logits between same-numbered clips at 1 s; none at 0.9 s | upstream behavior |
 | `HawkEars2` | none (0.2 s file skipped by both) | 0 | |
 | `BirdNETGeomodel` | Year-round: a V4.0 export reads week -1/0 as week 47/48; BMZ (like `predict.py`) takes the max over weeks 1-48 | n/a | handled: BMZ never passes -1/0 to the model |
+| `SeparationModel` | Upstream does not resample or mix to mono: it expects 22.05 kHz files and separates only the left channel of stereo. BMZ resamples and mixes to mono | stereo recording: up to 0.025, as large as the output peak | intentional |
+| `YAMNet` | Every file or clip is padded to 60 s and the padding's frames are returned as predictions | 10 s file: 124 rows, upstream 21 | BMZ bug, not fixed (strict xfail) |
+| `YAMNet` | `start_time` is computed from the batch number: wrong for every file after the first, and for clips given as a DataFrame | off by 60 s or more | BMZ bug, not fixed (strict xfail) |
+| `YAMNet` | Files over 60 s run as 60 s pieces: no frame spans two pieces, and the last frame of each piece is cut short | 1 frame in 125 missing; last frame up to 0.053 | BMZ bug, not fixed (missing frame: strict xfail) |
+| `YAMNet` | Resampler: BMZ default soxr_hq; upstream resampy kaiser_best, which attenuates 7-7.5 kHz, inside YAMNet's mel range | up to 0.13 in scores, top class differs in up to 3 of 21 frames | `resample_type="kaiser_best"` reproduces upstream |
 | `BirdCODE`, `BirdMixIT` | none beyond per-clip vs whole-file resampling (BirdCODE) | ≤ 2e-3 | |
 
 ## Adding a parity test
