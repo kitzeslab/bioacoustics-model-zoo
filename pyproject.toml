@@ -22,7 +22,6 @@ classifiers = [
 ]
 dependencies = [
     "opensoundscape~=0.13.2",
-    "PyGithub>=2.6.1",
     "huggingface-hub>=0.33.4",
     "packaging>=20.0",
 ]

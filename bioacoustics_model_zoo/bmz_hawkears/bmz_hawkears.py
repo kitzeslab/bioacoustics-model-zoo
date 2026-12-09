@@ -1,3 +1,4 @@
+import re
 import warnings
 import numpy as np
 from pathlib import Path
@@ -27,6 +28,198 @@ from bioacoustics_model_zoo.utils import (
     require,
 )
 
+# Low-band (Ruffed and Spruce Grouse) spectrogram settings. Upstream changed how it
+# makes these spectrograms twice, each time with a retrained low_band.ckpt:
+# - "cv2_area": crop the linear spectrogram to the band by bin index, then resize
+#   the frequency axis with cv2 INTER_AREA (to `spec_height + drop_bottom_rows`
+#   rows, then drop that many bottom rows)
+# - "bilinear": keep bins whose frequency is in the band, then resize frequency
+#   and time with bilinear interpolation
+_LOW_BAND_2048 = dict(
+    win_length=2048, min_freq=0, max_freq=200, resize="cv2_area", drop_bottom_rows=0
+)
+_LOW_BAND_8192 = dict(
+    win_length=8192, min_freq=0, max_freq=200, resize="cv2_area", drop_bottom_rows=6
+)
+_LOW_BAND_4096 = dict(
+    win_length=4096, min_freq=30, max_freq=200, resize="bilinear", drop_bottom_rows=0
+)
+
+# Inference settings that changed between HawkEars1 release tags, from each tag's
+# core/base_config.py, core/audio.py, model/main_model.py, analyze.py and
+# species_handlers.py. Each entry applies from its tag until the next entry.
+# - mel_power: power of the mel spectrogram at inference (upstream `--power`,
+#   default cfg.infer.audio_exponent; upstream trains with power 1.0)
+# - platt: (coefficient, intercept) applied to each network's logits before the
+#   sigmoid, or None for a plain sigmoid
+# - score_exponent: upstream raises the ensemble's average score to this power
+# - low_band: low-band spectrogram settings (see above)
+# - low_band_activation: how upstream turns low-band logits into scores
+#   ("softmax", or "sigmoid" with the same Platt scaling as the main ensemble)
+# Tags 1.0.7B, 1.0.9 and 1.0.9B do not change any of these.
+_HAWKEARS1_INFERENCE_SETTINGS = [
+    (
+        (0, 1, 0),
+        dict(
+            mel_power=0.85,
+            platt=None,
+            score_exponent=0.6,
+            low_band=_LOW_BAND_2048,
+            low_band_activation="softmax",
+        ),
+    ),
+    (
+        (1, 0, 4),
+        dict(
+            mel_power=0.85,
+            platt=(1.3, 2.2),
+            score_exponent=1.0,
+            low_band=_LOW_BAND_2048,
+            low_band_activation="softmax",
+        ),
+    ),
+    (
+        (1, 0, 6),
+        dict(
+            mel_power=0.85,
+            platt=(1.3, 2.2),
+            score_exponent=1.0,
+            low_band=_LOW_BAND_8192,
+            low_band_activation="softmax",
+        ),
+    ),
+    (
+        (1, 0, 7),
+        dict(
+            mel_power=0.75,
+            platt=(1.7, 1.9),
+            score_exponent=1.0,
+            low_band=_LOW_BAND_8192,
+            low_band_activation="softmax",
+        ),
+    ),
+    (
+        (1, 0, 8),
+        dict(
+            mel_power=0.7,
+            platt=(1.1, 1.7),
+            score_exponent=1.0,
+            low_band=_LOW_BAND_4096,
+            low_band_activation="sigmoid",
+        ),
+    ),
+]
+_LATEST_CHECKED_HAWKEARS1_TAG = (1, 0, 9)
+
+
+def hawkears1_inference_settings(version):
+    """Inference settings upstream HawkEars1 used at a release tag
+
+    Args:
+        version: HawkEars1 release tag, e.g. "1.0.8" (a trailing letter, as in
+            "1.0.7B", is ignored)
+
+    Returns:
+        dict with keys mel_power, platt, score_exponent, low_band and
+        low_band_activation; see `_HAWKEARS1_INFERENCE_SETTINGS`
+    """
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", str(version))
+    if match is None:
+        raise ValueError(f"cannot parse HawkEars version {version!r}")
+    tag = tuple(int(x) for x in match.groups())
+    if tag < _HAWKEARS1_INFERENCE_SETTINGS[0][0]:
+        raise ValueError(f"HawkEars version {version} is not supported")
+    if tag > _LATEST_CHECKED_HAWKEARS1_TAG:
+        warnings.warn(
+            f"HawkEars version {version} is newer than the versions whose inference "
+            "settings were checked; using the settings of version 1.0.8"
+        )
+    settings = [s for first, s in _HAWKEARS1_INFERENCE_SETTINGS if tag >= first][-1]
+    return dict(settings)
+
+
+def _log1mexp(x):
+    """log(1 - exp(x)) for x <= 0, accurate for x near 0 and for x very negative"""
+    return torch.where(
+        x > -0.6931, torch.log(-torch.expm1(x)), torch.log1p(-torch.exp(x))
+    )
+
+
+def calibrated_logits(outputs, activation="sigmoid", platt=None, score_exponent=1.0):
+    """Logit of the score upstream HawkEars1 computes from networks' raw outputs
+
+    Upstream turns each network's logits into scores (a Platt-scaled sigmoid, a
+    plain sigmoid, or a softmax), averages the scores over the networks, and
+    may raise the average to a power. This returns the logit of that score, so
+    that a sigmoid of the result gives upstream's score. It works in log space,
+    so scores very close to 0 or 1 keep their order.
+
+    Args:
+        outputs: list of logit tensors, one per network, each (batch, classes)
+        activation: "sigmoid" or "softmax"
+        platt: (coefficient, intercept) applied to logits before the sigmoid,
+            or None
+        score_exponent: power applied to the average score
+
+    Returns:
+        tensor (batch, classes)
+    """
+    stacked = torch.stack(list(outputs))
+    if activation == "softmax":
+        log_p = torch.log_softmax(stacked, dim=-1)
+        log_q = _log1mexp(log_p.clamp(max=0))
+    elif activation == "sigmoid":
+        if platt is not None:
+            stacked = platt[0] * stacked + platt[1]
+        log_p = torch.nn.functional.logsigmoid(stacked)
+        log_q = torch.nn.functional.logsigmoid(-stacked)
+    else:
+        raise ValueError(f"activation must be 'sigmoid' or 'softmax', got {activation}")
+
+    log_n = np.log(len(stacked))
+    log_p_mean = torch.logsumexp(log_p, dim=0) - log_n
+    log_q_mean = torch.logsumexp(log_q, dim=0) - log_n
+    if score_exponent != 1.0:
+        log_p_mean = score_exponent * log_p_mean
+        log_q_mean = _log1mexp(log_p_mean.clamp(max=0))
+    return (log_p_mean - log_q_mean).clamp(-100, 100)
+
+
+class HawkEarsEnsemble(Ensemble):
+    """Ensemble whose output is the logit of upstream HawkEars1's ensemble score
+
+    With `calibrate=True`, the output is `calibrated_logits(...)` of the
+    networks' logits, so a sigmoid of it gives the score upstream HawkEars1
+    computes (before its heuristics and filters). With `calibrate=False`, the
+    output is the mean of the networks' logits, which suits classifier heads
+    trained in BMZ.
+
+    Adds no parameters or buffers, so the state dict has the same keys as `Ensemble`.
+    """
+
+    def __init__(self, models, platt=None, score_exponent=1.0, calibrate=True):
+        super().__init__(models)
+        self.platt = platt
+        self.score_exponent = score_exponent
+        self.calibrate = calibrate
+
+    def forward(self, x):
+        outputs = [model(x) for model in self.models]
+        if not self.calibrate:
+            return torch.mean(torch.stack(outputs), dim=0)
+        return calibrated_logits(outputs, "sigmoid", self.platt, self.score_exponent)
+
+
+class _CalibrateOutput:
+    """Forward hook that turns one network's logits into the logit of upstream's score"""
+
+    def __init__(self, activation, platt=None):
+        self.activation = activation
+        self.platt = platt
+
+    def __call__(self, module, inputs, output):
+        return calibrated_logits([output], self.activation, self.platt)
+
 
 @register_action_cls
 class HawkEarsSpec(BaseAction):
@@ -43,12 +236,24 @@ class HawkEarsSpec(BaseAction):
             - eg, 'mps', 'cuda:0', 'cpu'
             - as of April 2024, torchaudio supports cuda but not mps for making spectrograms
             - default 'cpu' is safest best but slowest
+        mel_power: power of the mel spectrogram. None uses cfg.audio.power.
+            Upstream HawkEars1 trains with 1.0 but predicts with a lower value
+            that depends on the version; see `hawkears1_inference_settings`.
+        low_band_settings: dict of low-band spectrogram settings (win_length,
+            min_freq, max_freq, resize, drop_bottom_rows); None uses those of
+            HawkEars1 1.0.8. See `hawkears1_inference_settings`.
 
-    based on:
-    https://github.com/jhuus/HawkEars1/blob/24bc5a3e031866bc3ff81343bffff83429ee7897/core/audio.py
+    based on core/audio.py in https://github.com/jhuus/HawkEars1
     """
 
-    def __init__(self, cfg=None, low_band=False, device="cpu"):
+    def __init__(
+        self,
+        cfg=None,
+        low_band=False,
+        device="cpu",
+        mel_power=None,
+        low_band_settings=None,
+    ):
         super(HawkEarsSpec, self).__init__()
         self.low_band = low_band
 
@@ -56,6 +261,12 @@ class HawkEarsSpec(BaseAction):
         if cfg is None:
             cfg = hawkears_base_config.BaseConfig()
         self.cfg = cfg
+        if mel_power is None:
+            mel_power = cfg.audio.power
+        self.mel_power = mel_power
+        if low_band_settings is None:
+            low_band_settings = _LOW_BAND_4096
+        self.low_band_settings = dict(low_band_settings)
 
         # set device (mps/cuda/cpu) to use for spectrogram creation
         self.device = torch.device(device)
@@ -64,9 +275,10 @@ class HawkEarsSpec(BaseAction):
             cfg.audio.segment_len * cfg.audio.sampling_rate / cfg.audio.spec_width
         )
 
+        # upstream uses the linear spectrogram only for the low band
         self.linear_transform = torchaudio.transforms.Spectrogram(
-            n_fft=2 * self.cfg.audio.win_length,
-            win_length=self.cfg.audio.win_length,
+            n_fft=2 * self.low_band_settings["win_length"],
+            win_length=self.low_band_settings["win_length"],
             hop_length=fft_hop,
             power=1,
         )
@@ -80,7 +292,7 @@ class HawkEarsSpec(BaseAction):
             f_min=self.cfg.audio.min_audio_freq,
             f_max=self.cfg.audio.max_audio_freq,
             n_mels=self.cfg.audio.spec_height,
-            power=self.cfg.audio.power,
+            power=mel_power,
         )
         self.mel_transform.to(self.device)
 
@@ -92,39 +304,45 @@ class HawkEarsSpec(BaseAction):
         return spec.clip(0, 1)
 
     def _get_raw_spectrogram(self, signal, low_band=False):
-        """use config settings to create linear or mel spectrogram"""
-        if low_band:  # special settings if we want to detect Ruffed Grouse
-            min_audio_freq = self.cfg.audio.low_band_min_audio_freq
-            max_audio_freq = self.cfg.audio.low_band_max_audio_freq
-            spec_height = self.cfg.audio.low_band_spec_height
-            mel_scale = self.cfg.audio.low_band_scale == "mel"
-        else:
-            min_audio_freq = self.cfg.audio.min_audio_freq
-            max_audio_freq = self.cfg.audio.max_audio_freq
-            spec_height = self.cfg.audio.spec_height
-            mel_scale = self.cfg.audio.mel_scale
-
+        """mel spectrogram, or linear spectrogram of the low band"""
         signal = signal.reshape((1, signal.shape[0]))
         tensor = torch.from_numpy(signal).to(self.device)
-        if mel_scale:
-            spec = self.mel_transform(tensor).cpu().numpy()[0]
-        else:
-            spec = self.linear_transform(tensor).cpu().numpy()[0]
+        if not low_band:
+            return self.mel_transform(tensor).cpu().numpy()[0]
 
-        if not mel_scale:
-            # clip frequencies above max_audio_freq and below min_audio_freq
+        settings = self.low_band_settings
+        sampling_rate = self.cfg.audio.sampling_rate
+        spec_height = self.cfg.audio.low_band_spec_height
+        spec = self.linear_transform(tensor)  # (1, frequencies, frames)
+        if settings["resize"] == "bilinear":
+            freqs = torch.fft.rfftfreq(
+                2 * settings["win_length"], d=1 / sampling_rate
+            ).to(spec.device)
+            mask = (freqs >= settings["min_freq"]) & (freqs <= settings["max_freq"])
+            spec = spec[:, mask, :].unsqueeze(1)
+            spec = torch.nn.functional.interpolate(
+                spec,
+                size=(spec_height, self.cfg.audio.spec_width),
+                mode="bilinear",
+                align_corners=False,
+            )
+            return spec.squeeze(1).cpu().numpy()[0]
+        elif settings["resize"] == "cv2_area":
+            spec = spec.cpu().numpy()[0]
             high_clip_idx = int(
-                2 * spec.shape[0] * max_audio_freq / self.cfg.audio.sampling_rate
+                2 * spec.shape[0] * settings["max_freq"] / sampling_rate
             )
-            low_clip_idx = int(
-                2 * spec.shape[0] * min_audio_freq / self.cfg.audio.sampling_rate
-            )
+            low_clip_idx = int(2 * spec.shape[0] * settings["min_freq"] / sampling_rate)
             spec = spec[:high_clip_idx, low_clip_idx:]
+            drop = settings["drop_bottom_rows"]
             spec = cv2.resize(
-                spec, dsize=(spec.shape[1], spec_height), interpolation=cv2.INTER_AREA
+                spec,
+                dsize=(spec.shape[1], spec_height + drop),
+                interpolation=cv2.INTER_AREA,
             )
-
-        return spec
+            return spec[drop:, :]
+        else:
+            raise ValueError(f"unknown low-band resize method {settings['resize']}")
 
     def __call__(self, sample):
         """creates spectrogram, normalizes, casts to torch.tensor"""
@@ -163,8 +381,25 @@ class HawkEars(CNN):
     when predicting class presence, while this implementation simply returns the
     ensembled model outputs.
 
-    Note that embed() currently uses embeddings from self.network.model_4, the
-    largest of the ensembled inference models. We separately provide the
+    Scores match upstream HawkEars1's ensemble scores (before its heuristics,
+    filters and location/date processing) for the chosen version:
+    - spectrograms use the mel power upstream uses at inference (0.7 for 1.0.8),
+      not the power 1.0 it trains with. BMZ uses the inference value for
+      training too, so fine-tuning differs slightly from upstream's training.
+    - upstream turns each network's logits into a score with a Platt-scaled
+      sigmoid (a plain sigmoid, with the average raised to 0.6, before 1.0.4)
+      and averages the scores. The network's output is the logit of that
+      average, so `predict(..., activation_layer="sigmoid")` returns
+      upstream's scores. After `change_classes()` the output is the mean of the
+      networks' logits instead.
+    - the low-band model's output is likewise the logit of upstream's
+      low-band score (Platt-scaled sigmoid for 1.0.8, softmax before). Upstream
+      raises the drumming score to a power in some versions; that is a
+      heuristic and is not applied.
+    The settings per version are in `hawkears1_inference_settings`.
+
+    Note that embed() currently uses embeddings from self.network.model_0. We
+    separately provide the
     HawkEars_Embedding model, which is a different architecture that according
     to the package maintainer is preferred for embedding and similarity search
     tasks.
@@ -179,9 +414,9 @@ class HawkEars(CNN):
             standard model
         load_embedding_model: bool, optional default False. if True, loads a different model
             architecture that is preferred for embedding and similarity search tasks
-        version: default '1.0.8', supports versions 1.0.0-1.0.8 as of July 2025
+        version: default '1.0.8', supports versions 1.0.0-1.0.9
             - corresponds to release tags in the HawkEars github repo
-            - newer versions than v1.0.8 may or may not work without issues
+            - newer versions use the 1.0.8 inference settings, with a warning
         cache_dir: optional, directory to cache downloaded files
             - typically leave as None to use the default model caching directory
         verbose: optional, bool default False, if True prints information about downloading and
@@ -224,6 +459,9 @@ class HawkEars(CNN):
             self.name = "hawkears"
 
         self.version = version
+        self.inference_settings = hawkears1_inference_settings(version)
+        """inference settings of the upstream release; see hawkears1_inference_settings"""
+        settings = self.inference_settings
 
         # use custom config if provided, otherwise default
         if cfg is None:
@@ -292,13 +530,26 @@ class HawkEars(CNN):
             # add this model to the list of models to use as an ensemble
             all_models.append(model)
 
-        # initialize a module that runs the ensemble and averages outputs
-        # if there is more than one model in the model list
-        # otherwise use the model directly as the .network property
-        if len(all_models) > 1:
-            arch = Ensemble(all_models)
-        else:
+        # the main classifier is an ensemble that outputs the logit of upstream's
+        # average score; the low-band and embedding models are single networks
+        self._calibration_hook = None
+        if self.is_lowband_model or self.is_embedding_model:
+            assert (
+                len(all_models) == 1
+            ), f"expected one checkpoint, found {len(all_models)}"
             arch = all_models[0]
+            if self.is_lowband_model:
+                # upstream's embedding model produces no scores, so only the
+                # low-band model is calibrated
+                self._calibration_hook = arch.register_forward_hook(
+                    _CalibrateOutput(settings["low_band_activation"], settings["platt"])
+                )
+        else:
+            arch = HawkEarsEnsemble(
+                all_models,
+                platt=settings["platt"],
+                score_exponent=settings["score_exponent"],
+            )
 
         # select default layers for embedding/cam/classifier replacement
         # TODO: likely to break when ensemble changes
@@ -335,7 +586,12 @@ class HawkEars(CNN):
         # but mps does not support spectrogram creation as of April 2024
         self.preprocessor.insert_action(
             action_index="to_spec",
-            action=HawkEarsSpec(cfg=cfg, low_band=load_lowband_model),
+            action=HawkEarsSpec(
+                cfg=cfg,
+                low_band=load_lowband_model,
+                mel_power=settings["mel_power"],
+                low_band_settings=settings["low_band"],
+            ),
         )
 
         # set the classifier learning rate to be higher than the feature extractor
@@ -354,15 +610,11 @@ class HawkEars(CNN):
             return self.freeze_layers_except([m.head.fc for m in self.network.models])
 
     @classmethod
-    def load(cls, path, ckpt_stem=None):
+    def load(cls, path):
         """reload object after saving to file with .save()
 
         Args:
             path: path to file saved using .save()
-            ckpt_stem: path or URL containing checkpoint files for all ensembled models
-                (pass a local path if you have already downloaded the checkpoints; if None,
-                will check if present in current directory otherwise download from GitHub)
-
         Returns:
             new HawkEars instance
 
@@ -389,7 +641,7 @@ class HawkEars(CNN):
         if isinstance(loaded_content, dict):
             # initialize with random weights is not currently supported, so init as normal
             # from checkpoints (this provides the correct architectures)
-            model = cls(ckpt_stem=ckpt_stem)
+            model = cls()
             # update all classifier heads based on the class list
             model.change_classes(loaded_content["classes"])
             # load up the weights and instantiate from dictionary keys
@@ -418,6 +670,8 @@ class HawkEars(CNN):
                 submodel.head.fc = torch.nn.Linear(
                     submodel.head.fc.in_features, len(self.classes)
                 )
+            # upstream's score calibration does not apply to new heads
+            self.network.calibrate = False
         self.network.to(self.device)
 
     @property
@@ -515,6 +769,11 @@ class HawkEars_v010(CNN):
     when predicting class presence, while this implementation simply returns the
     ensembled model outputs.
 
+    As in `HawkEars`, spectrograms use upstream's inference mel power (0.85 for
+    0.1.0) and the output is the logit of upstream's ensemble score (the
+    average of the networks' sigmoid scores, raised to 0.6), so
+    `predict(..., activation_layer="sigmoid")` returns upstream's scores.
+
     Note that embed() currently uses embeddings from self.network.model_4, the
     largest of the ensembled inference models. By contrast, in the HawkEars
     GitHub repo, embedding currently uses instead an entirely different model
@@ -555,6 +814,8 @@ class HawkEars_v010(CNN):
         require("cv2", "pip install opencv-python", needed_by="HawkEars_v010")
 
         self.version = "0.1.0"
+        self.inference_settings = hawkears1_inference_settings(self.version)
+        """inference settings of the upstream release; see hawkears1_inference_settings"""
         self.name = "hawkears_v010"
         # use custom config if provided, otherwise default
         if cfg is None:
@@ -623,8 +884,12 @@ class HawkEars_v010(CNN):
 
             all_models.append(model)
 
-        # initialize a module that runs the ensemble and averages outputs
-        arch = Ensemble(all_models)
+        # ensemble that outputs the logit of upstream's average score
+        arch = HawkEarsEnsemble(
+            all_models,
+            platt=self.inference_settings["platt"],
+            score_exponent=self.inference_settings["score_exponent"],
+        )
 
         # TODO: think about what to set here, just picked the largest model for now
         arch.cam_layer = "model_4.stages.3"  # default layer for activation maps
@@ -647,7 +912,11 @@ class HawkEars_v010(CNN):
         # but mps does not support spectrogram creation as of April 2024
         self.preprocessor.insert_action(
             action_index="to_spec",
-            action=HawkEarsSpec(cfg=cfg, low_band=False),
+            action=HawkEarsSpec(
+                cfg=cfg,
+                low_band=False,
+                mel_power=self.inference_settings["mel_power"],
+            ),
         )
 
         # set the classifier learning rate to be higher than the feature extractor
@@ -723,6 +992,8 @@ class HawkEars_v010(CNN):
         for submodel in self.ensemble_list:
             # initializes new FC layer with random weights
             submodel.head.fc = torch.nn.Linear(2048, len(self.classes))
+        # upstream's score calibration does not apply to new heads
+        self.network.calibrate = False
         self.network.to(self.device)
 
     @property

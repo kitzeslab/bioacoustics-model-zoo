@@ -32,6 +32,7 @@ package is missing is skipped.
 | `test_perch_v2_litert_parity.py` | `Perch2LiteRT` | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) (Kaggle SavedModel) | `pip install perch-hoplite ai-edge-litert` (also needs `tensorflow`) | Native rate: 1.4e-4 logits (2e-4 on the 0.2 s file and silence). Resampled: up to 6.5e-3 logits (22.05 kHz; BMZ resamples per clip) |
 | `test_perch_v2_onnx_parity.py` | `Perch2ONNX` (all 4 checkpoints: dft/no_dft, with/without classifier) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) (Kaggle SavedModel) | `pip install perch-hoplite onnxruntime` (also needs `tensorflow`) | Native rate: 1.4e-4 logits, all checkpoints. Resampled: up to 6.6e-3 logits (22.05 kHz; BMZ resamples per clip) |
 | `test_perch_v1_parity.py` | `Perch` (versions 8 and 4) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) | Native rate: 5e-5 logits. Resampled: up to 5e-3 logits. 0.2 s file and silence identical |
+| `test_hawkears1_parity.py` | `HawkEars`, `HawkEars_Low_Band`, `HawkEars_Embedding`, `HawkEars_v010` | [HawkEars1](https://github.com/jhuus/HawkEars1) repository code at each tested tag (`analyze.py` inference path) | a clone of HawkEars1, given as `HAWKEARS1_REPO=/path/to/HawkEars1`, and `pytorch-lightning` | Full clips: 2.1e-4 in scores at 32, 44.1 and 48 kHz, 2.8e-2 at 22.05 kHz. Clips past the end of the file: up to 3.5e-2 |
 | `test_birdcode_parity.py` | `BirdCODE` | [`sound_event_detection`](https://github.com/earthspecies/sound-event-detection) `FrameDetector.run()` | none beyond BMZ's BirdCODE requirement | Native rate: 4e-6 in frame scores. Resampled: up to 2.2e-3 (BMZ resamples per clip) |
 
 ### Models without a parity test yet
@@ -40,7 +41,6 @@ In the order they will be done:
 
 | BMZ model | Planned upstream reference |
 |---|---|
-| `HawkEars`, `HawkEars_Low_Band`, `HawkEars_Embedding`, `HawkEars_v010` | [HawkEars1](https://github.com/jhuus/HawkEars1) repository code at the matching tag (`analyze.py` inference path) |
 | `BirdSetConvNeXT` | BirdSet's Hugging Face checkpoint and preprocessing |
 | `BirdSetEfficientNetB1` | BirdSet's Hugging Face checkpoint and preprocessing |
 | `BirdNETOccurrenceModel` | BirdNET-Analyzer meta (location) model |

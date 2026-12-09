@@ -67,6 +67,41 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
   `Perch2` above; to restore the old `Perch2ONNX` resampler, set
   `model.preprocessor.pipeline["load_audio"].params["resample_type"] = "soxr_hq"`.
 
+- **`HawkEars`, `HawkEars_Low_Band`, `HawkEars_Embedding` and `HawkEars_v010`
+  now compute scores like upstream HawkEars1 at the requested release tag.**
+  Before, every version used a mel spectrogram power of 1.0, the same
+  low-band spectrogram (which matched no tag exactly), and the mean of the
+  networks' logits. Each of these
+  now follows the tag (see `hawkears1_inference_settings`):
+  - Mel spectrogram power at inference: 0.85 up to 1.0.6, 0.75 for 1.0.7 and
+    0.7 for 1.0.8 and later. Upstream trains with 1.0 but infers with these.
+  - Ensemble score: the model output is now the logit of upstream's score.
+    Upstream averages per-network sigmoid scores, Platt-scaled from 1.0.4 on,
+    and raises the average to the power 0.6 before 1.0.4. A sigmoid of BMZ's
+    output therefore gives upstream's score, before upstream's species
+    heuristics and filters, which BMZ does not apply.
+  - Low-band model: the spectrogram (STFT window, frequency band, resizing) and
+    the output activation (softmax up to 1.0.7, Platt-scaled sigmoid from
+    1.0.8) match each tag.
+
+  Scores from every HawkEars model change. Scores match upstream within 1e-3 on
+  full 3 s clips of native-rate, 44.1 kHz and 48 kHz audio, and within 0.04 on
+  22.05 kHz audio. The final partial clip differs by up to 0.05, because
+  upstream pads it differently. Embeddings change only through the mel power.
+
+  Training is unaffected: `change_classes`/`recreate_clf` set
+  `model.network.calibrate = False`, so a retrained ensemble outputs the mean
+  of its networks' logits, as before. `HawkEars` supports tags 1.0.0 to 1.0.9
+  (plus 1.0.7B and 1.0.9B).
+
+- **HawkEars no longer calls the GitHub API to find checkpoints.** Each
+  `HawkEars(...)` made three unauthenticated GitHub API calls, even when its
+  checkpoints were cached. GitHub allows 60 such calls per hour, so loading
+  models repeatedly could hit the limit. The checkpoint files of every
+  HawkEars1 release tag are now listed in
+  `bmz_hawkears.utils.HAWKEARS1_CHECKPOINTS`. An unknown `version` now raises
+  a `ValueError` that lists the known tags.
+
 ### Added
 
 - **`resample_type` argument for `BirdNET_V2` and `BirdNET_V3`.** The default,
@@ -109,6 +144,10 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
   table of score differences on the logit and sigmoid scales, over all scores
   and over scores above 0.5.
 
+- Parity test comparing the HawkEars1 models with the upstream repository at
+  tags 0.1.0, 1.0.3, 1.0.5, 1.0.7 and 1.0.8
+  (`parity_tests/test_hawkears1_parity.py`; needs a clone of HawkEars1 given
+  as `HAWKEARS1_REPO`).
 - Parity tests comparing `Perch2LiteRT` and `Perch2ONNX` (all four checkpoints)
   with `perch_hoplite` (`parity_tests/test_perch_v2_litert_parity.py` and
   `parity_tests/test_perch_v2_onnx_parity.py`).
@@ -124,3 +163,8 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 - The `cache_dir` argument of `BirdNETOccurrenceModel`, which was never used:
   downloads are cached by `huggingface_hub`. Passing it now raises a
   `TypeError`; drop the argument.
+- The `PyGithub` dependency, now unused.
+- Unused fields of the HawkEars config (`hawkears_base_config.Audio`):
+  `mel_scale`, `choose_channel`, `check_seconds`, `low_band_win_length`,
+  `low_band_min_audio_freq`, `low_band_max_audio_freq` and `low_band_scale`.
+  They had no effect; the low-band settings now depend on the release tag.
