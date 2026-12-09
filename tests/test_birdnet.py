@@ -9,6 +9,7 @@ import textwrap
 import pytest
 from pathlib import Path
 from unittest.mock import patch
+import numpy as np
 import pandas as pd
 
 # Skip all BirdNET tests if ai_edge_litert is not available
@@ -311,3 +312,90 @@ class TestBirdNET3:
         emb = model.embed([sample_audio_path])
         assert isinstance(emb, pd.DataFrame)
         assert emb.shape == (N_CLIPS_10S, 1280)
+
+
+class TestBirdNETResampling:
+    """resample_type="scipy": per-clip FFT resampling like the upstream `birdnet` package
+
+    These need no checkpoint. Agreement with upstream itself is checked in
+    parity_tests/test_birdnet_v2_parity.py and test_birdnet_v3_parity.py.
+    """
+
+    def test_full_clip_length(self):
+        from bioacoustics_model_zoo.birdnet import resample_like_birdnet
+
+        x = np.random.default_rng(0).standard_normal(3 * 32000).astype(np.float32)
+        y = resample_like_birdnet(x, 32000, 48000, (96000, 144000))
+        assert y.dtype == np.float32
+        assert len(y) == 144000
+
+    def test_partial_clip_rounds_like_upstream(self):
+        """The final partial clip length uses Python round(), not ceil like librosa"""
+        from bioacoustics_model_zoo.birdnet import resample_like_birdnet
+
+        x = np.zeros(36263, dtype=np.float32)  # last clip of tests/data/birds_10s.wav
+        y = resample_like_birdnet(x, 32000, 48000, (96000, 144000))
+        assert len(y) == round(36263 / 32000 * 48000) == 54394
+
+    def test_same_rate_is_unchanged(self):
+        from bioacoustics_model_zoo.birdnet import resample_like_birdnet
+
+        x = np.arange(10, dtype=np.float32)
+        np.testing.assert_array_equal(resample_like_birdnet(x, 32000, 32000, None), x)
+
+    def test_matches_scipy_resample(self):
+        from scipy.signal import resample
+        from bioacoustics_model_zoo.birdnet import resample_like_birdnet
+
+        x = np.random.default_rng(1).standard_normal(1000).astype(np.float32)
+        np.testing.assert_array_equal(
+            resample_like_birdnet(x, 22050, 48000, None),
+            resample(x, round(1000 / 22050 * 48000)),
+        )
+
+    @pytest.mark.parametrize("resample_type", ["scipy", "soxr_hq"])
+    @pytest.mark.parametrize("start_time", [0.0, 9.0])  # full clip, partial clip
+    def test_clip_loader(self, sample_audio_path, resample_type, start_time):
+        """Clips come out at the target rate and, after padding, the full clip length"""
+        from opensoundscape.preprocess.preprocessors import AudioPreprocessor
+        from opensoundscape.sample import AudioSample
+        from bioacoustics_model_zoo.birdnet import BirdNETClipLoader
+
+        preprocessor = AudioPreprocessor(sample_duration=3, sample_rate=48000)
+        preprocessor.pipeline["load_audio"] = BirdNETClipLoader(
+            resample_type=resample_type
+        )
+        sample = AudioSample(sample_audio_path, start_time=start_time, duration=3.0)
+        out = preprocessor.forward(sample, bypass_augmentations=True)
+        assert out.data.sample_rate == 48000
+        assert len(out.data.samples) == 144000
+
+    def test_scipy_loader_differs_from_soxr(self, sample_audio_path):
+        """The two resample types give different samples for 32 kHz audio"""
+        from opensoundscape.preprocess.preprocessors import AudioPreprocessor
+        from opensoundscape.sample import AudioSample
+        from bioacoustics_model_zoo.birdnet import BirdNETClipLoader
+
+        out = {}
+        for resample_type in ("scipy", "soxr_hq"):
+            preprocessor = AudioPreprocessor(sample_duration=3, sample_rate=48000)
+            preprocessor.pipeline["load_audio"] = BirdNETClipLoader(
+                resample_type=resample_type
+            )
+            sample = AudioSample(sample_audio_path, start_time=0.0, duration=3.0)
+            out[resample_type] = preprocessor.forward(
+                sample, bypass_augmentations=True
+            ).data.samples
+        assert not np.allclose(out["scipy"], out["soxr_hq"], atol=1e-6)
+
+
+@pytest.mark.skipif(SKIP_BIRDNET2, reason="BirdNET dependencies not available")
+@pytest.mark.slow
+@pytest.mark.parametrize("resample_type", ["scipy", "soxr_hq"])
+def test_birdnet2_resample_type_argument(sample_audio_path, resample_type):
+    from bioacoustics_model_zoo import BirdNET_V2
+
+    model = BirdNET_V2(resample_type=resample_type)
+    loader = model.preprocessor.pipeline["load_audio"]
+    assert loader.params["resample_type"] == resample_type
+    assert model.predict([sample_audio_path]).shape == (N_CLIPS_10S, 6522)

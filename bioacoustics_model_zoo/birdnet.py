@@ -8,6 +8,7 @@ import torch
 from opensoundscape.preprocess.preprocessors import (
     AudioPreprocessor,
 )
+from opensoundscape.preprocess.actions import AudioClipLoader, register_action_cls
 from opensoundscape.ml.cnn import SpectrogramClassifier
 
 from bioacoustics_model_zoo.utils import (
@@ -36,6 +37,84 @@ BIRDNET_HF_HANDLES = {
         "taxonomy": "BirdNET+_Taxonomy_v0.5-Nov2026.zip",
     },
 }
+
+
+def resample_like_birdnet(samples, sample_rate, target_sample_rate, full_clip_samples):
+    """Resample one clip as the upstream `birdnet` package does (birdnet 1.6)
+
+    `birdnet` resamples each segment separately with scipy.signal.resample (FFT).
+    A full segment is resampled to exactly round(duration * target_sample_rate)
+    samples; a shorter, final segment to round(len / sample_rate * target_sample_rate).
+
+    Args:
+        samples: 1-d array of one clip at `sample_rate`
+        sample_rate: sample rate of `samples`
+        target_sample_rate: sample rate to resample to
+        full_clip_samples: (n_at_sample_rate, n_at_target_rate) for a full-length
+            clip, or None if the clip length is not fixed
+
+    Returns:
+        float32 array at `target_sample_rate`
+    """
+    from scipy.signal import resample
+
+    samples = np.asarray(samples, dtype=np.float32)
+    if sample_rate == target_sample_rate or len(samples) == 0:
+        return samples
+    if full_clip_samples is not None and len(samples) == full_clip_samples[0]:
+        n_out = full_clip_samples[1]
+    else:
+        n_out = round(len(samples) / sample_rate * target_sample_rate)
+    return resample(samples, n_out).astype(np.float32)
+
+
+@register_action_cls
+class BirdNETClipLoader(AudioClipLoader):
+    """AudioClipLoader that can also resample clips like the upstream `birdnet` package
+
+    With params["resample_type"] == "scipy", loads each clip at the file's own sample
+    rate, then resamples it with `resample_like_birdnet`. Any other resample_type
+    behaves exactly like opensoundscape's AudioClipLoader.
+    """
+
+    def __call__(self, sample, **kwargs):
+        params = dict(self.params, **kwargs)
+        if params.get("resample_type") != "scipy":
+            return super().__call__(sample, **kwargs)
+
+        params["resample_type"] = "soxr_hq"  # unused: no resampling while loading
+        offset = 0 if sample.start_time is None else sample.start_time
+        audio = self.action_fn(
+            sample.data,
+            offset=offset,
+            duration=sample.duration,
+            sample_rate=None,
+            **params,
+        )
+        target_sr = sample.sample_rate
+        if target_sr is None or target_sr == audio.sample_rate:
+            sample.data = audio
+            return
+        full = None
+        if sample.duration is not None:
+            full = (
+                round(sample.duration * audio.sample_rate),
+                round(sample.duration * target_sr),
+            )
+        samples = resample_like_birdnet(
+            audio.samples, audio.sample_rate, target_sr, full
+        )
+        sample.data = audio._spawn(
+            samples=samples, sample_rate=target_sr, resample_type="scipy"
+        )
+
+
+def _use_birdnet_clip_loader(model, resample_type):
+    """Swap the model's audio loader for BirdNETClipLoader with the given resample_type"""
+    loader = BirdNETClipLoader(resample_type=resample_type)
+    loader.params = model.preprocessor.pipeline["load_audio"].params.copy()
+    loader.params["resample_type"] = resample_type
+    model.preprocessor.pipeline["load_audio"] = loader
 
 
 @register_bmz_model
@@ -68,6 +147,21 @@ class BirdNET_V3(SpectrogramClassifier):
         class_names: which column of the class labels to use as class names [default: "scientific_name"]
             - options: 'scientific_name', 'common_name', 'inat_id', 'ebird_code',
                 'common_name_en', and more: see `self.class_df.columns` for full list
+        resample_type: how audio not at the model's 32 kHz is resampled [default: "soxr_hq"]
+            - "soxr_hq" (default), or any other librosa `res_type`: each clip is
+              resampled with librosa, as in other OpenSoundscape-based models. soxr_hq
+              is a high-quality band-limited resampler.
+            - "scipy": each 3 s clip is resampled with `scipy.signal.resample` (an FFT
+              resample), exactly as the upstream `birdnet` package and BirdNET-Analyzer
+              3.x analysis do. Use this to reproduce their scores.
+            On resampled audio the two give different scores: by up to about
+            0.08 in sigmoid score (0.04 for scores > 0.5) in our tests. The
+            FFT resample treats each 3 s clip as periodic, which distorts the clip
+            edges; soxr_hq is closer to a high-quality resample of the whole file.
+            Audio already at 32 kHz is never resampled, so both give the same result.
+            Tracked upstream in https://github.com/birdnet-team/BirdNET-Analyzer/issues/1116
+            To change it later, set
+            `model.preprocessor.pipeline["load_audio"].params["resample_type"]`.
 
     Methods:
         predict: generate per-class confidence scores for 3 second audio clips
@@ -75,7 +169,9 @@ class BirdNET_V3(SpectrogramClassifier):
         (and others; see opensoundscape.SpectrogramClassifier documentation)
     """
 
-    def __init__(self, version="3.0", class_names="scientific_name"):
+    def __init__(
+        self, version="3.0", class_names="scientific_name", resample_type="soxr_hq"
+    ):
         # download model checkpoint and class labels from Hugging Face Hub
         import huggingface_hub
 
@@ -102,6 +198,7 @@ class BirdNET_V3(SpectrogramClassifier):
         )
         self.class_df = classes
         self.class_outputs_key = "logits"
+        _use_birdnet_clip_loader(self, resample_type)
 
     def _check_or_get_default_embedding_layer(self, target):
         return "embeddings"
@@ -141,6 +238,7 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
         tflite_path=None,
         label_path=None,
         num_tflite_threads=1,
+        resample_type="soxr_hq",
     ):
         """load BirdNET global bird classification CNN
 
@@ -167,11 +265,30 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
             version: only '2.4' is currently supported for automatic download. However,
                 if you are specifying checkpoint downloads or local paths for version other than
                 2.4, pass the BirdNet model version to correctly set the model.version attribute
-            tflite_path: default None downloads the BirdNET FP16 model from HuggingFace.
-                Can also be a local path to a .tflite file
+            tflite_path: default None downloads the BirdNET FP32 model from HuggingFace,
+                the checkpoint that the upstream `birdnet` package and BirdNET-Analyzer use.
+                Can also be a local path to a .tflite file, e.g. the FP16 model:
+                `huggingface_hub.hf_hub_download(BIRDNET_HF_HANDLES["2.4"]["repo_id"],
+                BIRDNET_HF_HANDLES["2.4"]["tflite_FP16_checkpoint"])`.
+                FP16 scores differ from FP32 by up to about 1 logit.
             label_path: default None downloads the BirdNET labels.txt from HuggingFace.
                 Can also be a local path to a .txt file
             num_tflite_threads: number of threads for TFLite interpreter
+            resample_type: how audio not at the model's 48 kHz is resampled [default: "soxr_hq"]
+                - "soxr_hq" (default), or any other librosa `res_type`: each clip is
+                  resampled with librosa, as in other OpenSoundscape-based models. soxr_hq
+                  is a high-quality band-limited resampler.
+                - "scipy": each 3 s clip is resampled with `scipy.signal.resample` (an FFT
+                  resample), exactly as the upstream `birdnet` package and BirdNET-Analyzer
+                  3.x analysis do as of Dec 9 2026. Use this to reproduce identical scores.
+                On resampled audio the two give different scores: by up to about
+                1 logit (0.17 for logits > 0) in our tests. The
+                FFT resample treats each 3 s clip as periodic, which distorts the clip
+                edges; soxr_hq is closer to a high-quality resample of the whole file.
+                Audio already at 48 kHz is never resampled, so both give the same result.
+                Tracked upstream in https://github.com/birdnet-team/BirdNET-Analyzer/issues/1116
+                To change it later, set
+                `model.preprocessor.pipeline["load_audio"].params["resample_type"]`.
 
         Note: Caching is managed by huggingface_hub
 
@@ -222,7 +339,7 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
         if tflite_path is None:
             tflite_path = huggingface_hub.hf_hub_download(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
-                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP16_checkpoint"],
+                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP32_checkpoint"],
             )
         else:
             tflite_path = Path(tflite_path).resolve()
@@ -245,6 +362,7 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
             sample_duration=sample_duration,
             sample_rate=48000,
         )
+        _use_birdnet_clip_loader(self, resample_type)
 
         self.tf_model = tflite.Interpreter(
             model_path=tflite_path,
@@ -348,7 +466,6 @@ class BirdNETOccurrenceModel:
         checkpoint_path: path to .tflite checkpoint file
         label_path: path to .txt file with class labels
         num_tflite_threads: number of threads for TFLite interpreter
-        cache_dir: directory to cache downloaded files (uses default cache if None)
 
     Returns:
         model object with methods for generating species probabilities and species lists
@@ -368,7 +485,6 @@ class BirdNETOccurrenceModel:
         checkpoint_path=None,
         label_path=None,
         num_tflite_threads=1,
-        cache_dir=None,
     ):
         # only require tensorflow if/when this class is used
         try:
