@@ -10,6 +10,7 @@ from opensoundscape import Action
 
 from bioacoustics_model_zoo.utils import (
     AudioSampleArrayDataloader,
+    CenteredAudioTrim,
     perch_normalize,
     register_bmz_model,
 )
@@ -148,6 +149,13 @@ class Perch(TensorFlowModelWithPytorchClassifier):
         # match the resampling method used by Perch / HopLite repo
         self.preprocessor.pipeline["load_audio"].params["resample_type"] = "polyphase"
 
+        # perch_hoplite centers audio shorter than the 5 s window (librosa pad_center)
+        # rather than padding at the end; do the same for short files and for the
+        # final clip with final_clip="extend"
+        self.preprocessor.pipeline["trim_audio"] = CenteredAudioTrim(
+            target_duration=self.preprocessor.sample_duration
+        )
+
         # perch preprocessing removes the mean then normalizes audio to peak = 0.25
         # (perch_hoplite TaxonomyModelTF.normalize_audio)
         # https://github.com/kitzeslab/bioacoustics-model-zoo/issues/30#issuecomment-3134186126
@@ -204,7 +212,11 @@ class Perch(TensorFlowModelWithPytorchClassifier):
         return outs
 
     def __call__(
-        self, dataloader, wandb_session=None, progress_bar=True, targets=None,
+        self,
+        dataloader,
+        wandb_session=None,
+        progress_bar=True,
+        targets=None,
     ):
         """run forward pass of model, iterating through dataloader batches, returning dict of aggregated outputs
 
@@ -212,7 +224,7 @@ class Perch(TensorFlowModelWithPytorchClassifier):
             dataloader: instance of SafeAudioDataloader or custom subclass
             wandb_session: wandb.Session object, if provided, logs progress
             progress_bar: bool, if True, shows a progress bar with tqdm [default: True]
-            targets: tuple of strings, specifying which outputs to return. 
+            targets: tuple of strings, specifying which outputs to return.
                 Default is 'label' if self.use_custom_classifier=False, or 'custom_classifier' if self.use_custom_classifier=True
                 Options:
                 - 'label': logits for species classes (default)
@@ -228,8 +240,11 @@ class Perch(TensorFlowModelWithPytorchClassifier):
 
         """
         import tensorflow as tf
+
         if targets is None:
-            targets = ("custom_classifier",) if self.use_custom_classifier else ("label",)
+            targets = (
+                ("custom_classifier",) if self.use_custom_classifier else ("label",)
+            )
         # iterate batches, running inference on each
         results = {key: [] for key in targets}
         for i, batch_samples in enumerate(tqdm(dataloader, disable=not progress_bar)):
@@ -240,7 +255,7 @@ class Perch(TensorFlowModelWithPytorchClassifier):
             # only aggregate the outputs requested to save memory
             for key in targets:
                 results[key].append(outs[key])
-            
+
             if wandb_session is not None:
                 wandb_session.log(
                     {
@@ -250,10 +265,19 @@ class Perch(TensorFlowModelWithPytorchClassifier):
                     }
                 )
         # concatenate results for each key into a single array
-        results = { key: tf.concat(value, axis=0).numpy() for key, value in results.items()}
+        results = {
+            key: tf.concat(value, axis=0).numpy() for key, value in results.items()
+        }
         return results
 
-    def forward(self, samples, progress_bar=True, wandb_session=None, targets = ('label', 'embedding', 'order','family', 'genus', 'frontend'), **dataloader_kwargs):
+    def forward(
+        self,
+        samples,
+        progress_bar=True,
+        wandb_session=None,
+        targets=("label", "embedding", "order", "family", "genus", "frontend"),
+        **dataloader_kwargs,
+    ):
         """
         Run inference on a list of samples, returning all outputs as a dictionary
 
@@ -276,11 +300,18 @@ class Perch(TensorFlowModelWithPytorchClassifier):
             dataloader=dataloader,
             wandb_session=wandb_session,
             progress_bar=progress_bar,
-            targets=targets
+            targets=targets,
         )
 
         # put logit & embedding outputs in DataFrames with multi-index like .predict()
-        for k in ["order", "family", "genus", "label", "embedding", "custom_classifier"]:
+        for k in [
+            "order",
+            "family",
+            "genus",
+            "label",
+            "embedding",
+            "custom_classifier",
+        ]:
             if k in outs:
                 if outs[k] is not None:
                     outs[k] = pd.DataFrame(
@@ -288,7 +319,6 @@ class Perch(TensorFlowModelWithPytorchClassifier):
                         index=dataloader.dataset.dataset.label_df.index,
                         columns=self.taxonomic_classes.get(k, None),
                     )
-
 
         return outs
 
@@ -329,10 +359,10 @@ class Perch(TensorFlowModelWithPytorchClassifier):
         outs = self(
             dataloader=dataloader,
             progress_bar=progress_bar,
-            targets=("embedding", "label") if return_preds else ("embedding",)
+            targets=("embedding", "label") if return_preds else ("embedding",),
         )
         embeddings = outs["embedding"]
-       
+
         if return_dfs:
             # put embeddings in DataFrame with multi-index like .predict()
             embeddings = pd.DataFrame(

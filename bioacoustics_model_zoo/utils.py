@@ -1,5 +1,6 @@
 import requests
 from opensoundscape.ml.dataloaders import SafeAudioDataloader
+from opensoundscape.preprocess.actions import AudioTrim, register_action_cls
 import numpy as np
 from pathlib import Path
 import torch
@@ -54,6 +55,36 @@ def perch_normalize(audio, peak_level=0.25):
     if peak > 0:
         samples = samples / peak * peak_level
     return audio._spawn(samples=samples)
+
+
+@register_action_cls
+class CenteredAudioTrim(AudioTrim):
+    """AudioTrim that pads short audio with silence on both sides instead of the end
+
+    Matches perch_hoplite's `frame_audio`, which centers audio shorter than the
+    model's window (`librosa.util.pad_center`; with an odd number of padding
+    samples, the extra one goes at the end). Applies to any clip shorter than
+    `target_duration`: a whole file shorter than the window, or the final clip
+    of a file when predicting with `final_clip="extend"`.
+
+    Parameters are the same as AudioTrim (see opensoundscape trim_audio).
+    """
+
+    def __call__(self, sample, **kwargs):
+        params = dict(self.params, **kwargs)
+        audio = sample.data
+        if (
+            params.get("extend", True)
+            and params["target_duration"] is not None
+            and len(audio.samples) > 0
+        ):
+            padded = audio.pad_to(params["target_duration"])
+            # Audio.pad builds the padding in float64; keep the input dtype
+            sample.data = padded._spawn(
+                samples=padded.samples.astype(audio.samples.dtype, copy=False)
+            )
+        # audio is now long enough, so trim_audio only trims (no end padding)
+        self.action_fn(sample, **params)
 
 
 def list_models():

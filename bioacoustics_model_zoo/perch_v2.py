@@ -12,6 +12,7 @@ import opensoundscape
 from opensoundscape.preprocess.actions import Action
 from bioacoustics_model_zoo.utils import (
     AudioSampleArrayDataloader,
+    CenteredAudioTrim,
     perch_normalize,
     register_bmz_model,
 )
@@ -184,6 +185,13 @@ class Perch2(TensorFlowModelWithPytorchClassifier):
 
         # match the resampling method used by Perch / HopLite repo
         self.preprocessor.pipeline["load_audio"].params["resample_type"] = "polyphase"
+
+        # perch_hoplite centers audio shorter than the 5 s window (librosa pad_center)
+        # rather than padding at the end; do the same for short files and for the
+        # final clip with final_clip="extend"
+        self.preprocessor.pipeline["trim_audio"] = CenteredAudioTrim(
+            target_duration=self.preprocessor.sample_duration
+        )
 
         # during inference, Perch removes the mean then rescales with per-sample
         # peak normalization to 0.25 (perch_hoplite TaxonomyModelTF.normalize_audio)

@@ -33,6 +33,26 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
   The FP32 file is about twice the size of the FP16 file. `BirdNETOccurrenceModel`
   (the location/date meta-model) is unchanged.
 
+- **`Perch` and `Perch2` now pad short audio on both sides, centering it in the
+  5 s window, instead of padding at the end.** This matches `perch_hoplite`, which
+  centers a file shorter than one window (`librosa.util.pad_center`). It changes
+  two cases: files shorter than 5 s, and the final partial clip of any file (with
+  the default `final_clip="extend"`). For a 0.2 s file, end padding changed Perch
+  v1 logits by up to 9.2 (0.66 in sigmoid score, with a different top class) and
+  Perch v2 logits by up to 4.1 (0.69 in sigmoid score); BMZ now matches upstream
+  exactly. Scores for full 5 s clips are unchanged. Training is affected too: the
+  same centering applies when clips are prepared for training. To restore end
+  padding:
+
+  ```python
+  from opensoundscape.preprocess.actions import AudioTrim
+
+  model = bmz.Perch2()
+  model.preprocessor.pipeline["trim_audio"] = AudioTrim(
+      **model.preprocessor.pipeline["trim_audio"].params
+  )
+  ```
+
 ### Added
 
 - **`resample_type` argument for `BirdNET_V2` and `BirdNET_V3`.** The default,
@@ -60,6 +80,8 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 - Parity test comparing BMZ with the original implementation for BirdNET 2.4
   (`parity_tests/test_birdnet_v2_parity.py`, against the `birdnet` package).
   See `parity_tests/README.md`.
+- Parity test comparing BMZ with the original implementation for Perch v1
+  (`parity_tests/test_perch_v1_parity.py`, against `perch_hoplite`).
 - Parity tests now also run on corner-case audio: a 0.2 s file, digital
   silence, stereo, clipped 16-bit audio and a 37 kHz file. Each run prints a
   table of score differences on the logit and sigmoid scales, over all scores
