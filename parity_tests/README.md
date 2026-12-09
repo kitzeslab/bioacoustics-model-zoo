@@ -22,17 +22,17 @@ Each test file needs its upstream package installed, in the same environment
 as BMZ and the model's own BMZ dependencies. A test module whose upstream
 package is missing is skipped.
 
-| Test file | BMZ model | Upstream reference | Install |
-|---|---|---|---|
-| `test_birdnet_v3_parity.py` | `BirdNET_V3` | [`birdnet`](https://github.com/birdnet-team/birdnet) (PyTorch backend) | `pip install birdnet` |
-| `test_perch_v2_parity.py` | `Perch2` | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) |
-| `test_hawkears2_parity.py` | `HawkEars2` | [`hawkears`](https://github.com/jhuus/HawkEars) `analyze()` | none beyond BMZ's `hawkears2` extra |
-| `test_bird_mixit_parity.py` | `BirdMixIT` | Google's bird MixIT TF checkpoints via BMZ `SeparationModel` | `tensorflow`, `safetensors`, and the TF checkpoints in `resources/bird_mixit_model_checkpoints/` (see module docstring) |
-| `test_birdnet_v2_parity.py` | `BirdNET_V2` | [`birdnet`](https://github.com/birdnet-team/birdnet) (TFLite backend; what BirdNET-Analyzer 3.x runs) | `pip install birdnet` |
-| `test_perch_v2_litert_parity.py` | `Perch2LiteRT` | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) (Kaggle SavedModel) | `pip install perch-hoplite ai-edge-litert` (also needs `tensorflow`) |
-| `test_perch_v2_onnx_parity.py` | `Perch2ONNX` (all 4 checkpoints: dft/no_dft, with/without classifier) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) (Kaggle SavedModel) | `pip install perch-hoplite onnxruntime` (also needs `tensorflow`) |
-| `test_perch_v1_parity.py` | `Perch` (versions 8 and 4) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) |
-| `test_birdcode_parity.py` | `BirdCODE` | [`sound_event_detection`](https://github.com/earthspecies/sound-event-detection) `FrameDetector.run()` | none beyond BMZ's BirdCODE requirement |
+| Test file | BMZ model | Upstream reference | Install | Differences (max \|BMZ − upstream\|) |
+|---|---|---|---|---|
+| `test_birdnet_v3_parity.py` | `BirdNET_V3` | [`birdnet`](https://github.com/birdnet-team/birdnet) (PyTorch backend) | `pip install birdnet` | With `resample_type="scipy"`: ≤ 1e-4 logits everywhere. Default soxr_hq on resampled audio: 0.08 sigmoid (22.05 kHz test file); on Xeno-canto 0.35 sigmoid at 16 kHz, 0.17 at 22.05 kHz |
+| `test_perch_v2_parity.py` | `Perch2` | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) | Native rate: 6e-6 logits. Resampled: up to 6.5e-3 logits (22.05 kHz; BMZ resamples per clip). 0.2 s file and silence identical |
+| `test_hawkears2_parity.py` | `HawkEars2` | [`hawkears`](https://github.com/jhuus/HawkEars) `analyze()` | none beyond BMZ's `hawkears2` extra | None: 0 for labels, frame and clip scores on every recording |
+| `test_bird_mixit_parity.py` | `BirdMixIT` | Google's bird MixIT TF checkpoints via BMZ `SeparationModel` | `tensorflow`, `safetensors`, and the TF checkpoints in `resources/bird_mixit_model_checkpoints/` (see module docstring) | 1.1e-6 in separated audio (2.3e-5 on clipped input, the same relative error) |
+| `test_birdnet_v2_parity.py` | `BirdNET_V2` | [`birdnet`](https://github.com/birdnet-team/birdnet) (TFLite backend; what BirdNET-Analyzer 3.x runs) | `pip install birdnet` | With `resample_type="scipy"`: 2e-5 logits everywhere. Default soxr_hq on resampled audio: 1.0 logit (22.05 kHz test file); on Xeno-canto 4.9 logits at 22.05 kHz and 3.1 at 16 kHz, top class changes |
+| `test_perch_v2_litert_parity.py` | `Perch2LiteRT` | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) (Kaggle SavedModel) | `pip install perch-hoplite ai-edge-litert` (also needs `tensorflow`) | Native rate: 1.4e-4 logits (2e-4 on the 0.2 s file and silence). Resampled: up to 6.5e-3 logits (22.05 kHz; BMZ resamples per clip) |
+| `test_perch_v2_onnx_parity.py` | `Perch2ONNX` (all 4 checkpoints: dft/no_dft, with/without classifier) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) (Kaggle SavedModel) | `pip install perch-hoplite onnxruntime` (also needs `tensorflow`) | Native rate: 1.4e-4 logits, all checkpoints. Resampled: up to 6.6e-3 logits (22.05 kHz; BMZ resamples per clip) |
+| `test_perch_v1_parity.py` | `Perch` (versions 8 and 4) | [`perch_hoplite`](https://github.com/google-research/perch-hoplite) | `pip install perch-hoplite` (also needs `tensorflow`) | Native rate: 5e-5 logits. Resampled: up to 5e-3 logits. 0.2 s file and silence identical |
+| `test_birdcode_parity.py` | `BirdCODE` | [`sound_event_detection`](https://github.com/earthspecies/sound-event-detection) `FrameDetector.run()` | none beyond BMZ's BirdCODE requirement | Native rate: 4e-6 in frame scores. Resampled: up to 2.2e-3 (BMZ resamples per clip) |
 
 ### Models without a parity test yet
 
