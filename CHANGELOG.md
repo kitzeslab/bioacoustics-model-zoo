@@ -53,6 +53,20 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
   )
   ```
 
+- **`Perch2LiteRT` and `Perch2ONNX` now preprocess audio like `Perch2` and
+  `perch_hoplite`.** Both center audio shorter than the 5 s window (and the final
+  partial clip) instead of padding at the end, as `Perch` and `Perch2` now do.
+  `Perch2ONNX` also resamples with librosa's polyphase resampler instead of
+  OpenSoundscape's default `soxr_hq`. Before, `Perch2ONNX` embeddings differed
+  from `perch_hoplite` by up to 0.37 on a 0.2 s file and 0.04 on 44.1 and 48 kHz
+  audio. Logits from both now agree with `perch_hoplite` within 1.4e-4 at 32 kHz
+  and 6.6e-3 at 22.05 kHz. Both models' outputs change for short files and final
+  clips, and `Perch2ONNX` outputs also change for audio that isn't at 32 kHz. To
+  restore end padding, replace
+  `model.preprocessor.pipeline["trim_audio"]` with `AudioTrim` as shown for
+  `Perch2` above; to restore the old `Perch2ONNX` resampler, set
+  `model.preprocessor.pipeline["load_audio"].params["resample_type"] = "soxr_hq"`.
+
 ### Added
 
 - **`resample_type` argument for `BirdNET_V2` and `BirdNET_V3`.** The default,
@@ -86,6 +100,16 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
   silence, stereo, clipped 16-bit audio and a 37 kHz file. Each run prints a
   table of score differences on the logit and sigmoid scales, over all scores
   and over scores above 0.5.
+
+- Parity tests comparing `Perch2LiteRT` and `Perch2ONNX` (all four checkpoints)
+  with `perch_hoplite` (`parity_tests/test_perch_v2_litert_parity.py` and
+  `parity_tests/test_perch_v2_onnx_parity.py`).
+- `Perch2ONNX` is now registered, so it appears in `bmz.list_models()`.
+
+### Fixed
+
+- **`Perch2LiteRT.forward()` raised a `TypeError` on every call.** Its
+  `return_values` argument is renamed to `targets`, matching `Perch2.forward()`.
 
 ### Removed
 
