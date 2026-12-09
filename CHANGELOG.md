@@ -201,6 +201,11 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ### Fixed
 
+- **`MultiSpeciesWhale` now classifies the center of each 5 s window, as upstream
+  does.** BMZ passed the first 128 of 161 spectrogram frames to the classifier;
+  the model's own `score` function uses the center 128. Scores, embeddings and
+  the returned spectrogram will change (on test audio, by up to 6.4 logits).
+  Custom classifiers trained on the old embeddings should be retrained.
 - **`Perch2LiteRT.forward()` raised a `TypeError` on every call.** Its
   `return_values` argument is renamed to `targets`, matching `Perch2.forward()`.
 - **HawkEars models saved with `.save()` (the default, `pickle=False`) now

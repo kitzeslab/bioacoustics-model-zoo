@@ -228,7 +228,11 @@ class MultiSpeciesWhale(TensorFlowModelWithPytorchClassifier):
         with self.tf_device:
             model_outputs = {}
 
-            spec = self.tf_model.front_end(waveform)[:, :128, :]
+            # the front end gives 161 frames per 5 s window; the classifier takes the
+            # center 128, as in the SavedModel's own `score` signature
+            spec = self.tf_model.front_end(waveform)
+            start = (spec.shape[1] - 128) // 2
+            spec = spec[:, start : start + 128, :]
             model_outputs["spectrogram"] = spec
             if "logit" in targets or -1 in targets:
                 model_outputs["logit"] = self.tf_model.logits(spec)

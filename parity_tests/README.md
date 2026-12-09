@@ -37,11 +37,12 @@ package is missing is skipped.
 | `test_birdnet_occurrence_parity.py` | `BirdNETOccurrenceModel` | [`birdnet`](https://github.com/birdnet-team/birdnet) geo model 2.4 (TFLite; what BirdNET-Analyzer 3.x runs) | `pip install birdnet` | None: 0 in scores on every query; species lists identical. No audio: compares (lat, lon, week) queries |
 | `test_birdnet_geomodel_parity.py` | `BirdNETGeomodel` (V4.0; TorchScript, and ONNX via `checkpoint_path`) | [geomodel](https://github.com/birdnet-team/geomodel) `predict.py` at tag v4.0, on the release `FP32.pt` checkpoint | a clone of geomodel, given as `GEOMODEL_REPO=/path/to/geomodel` | None: 3.2e-6 in scores (TorchScript), 2.4e-6 (ONNX); species lists at 0.1 identical. No audio: compares (lat, lon, week) queries |
 | `test_birdset_parity.py` | `BirdSetConvNeXT`, `BirdSetEfficientNetB1` | [BirdSet](https://github.com/DBD-research-group/BirdSet) `ConvNextBirdSet` / `EfficientNetBirdSet` (`preprocess()` then forward, per 5 s clip, as BirdSet's inference tutorial) | a clone of BirdSet, given as `BIRDSET_REPO=/path/to/BirdSet` (the test loads only the inference files from it; the `birdset` package itself does not import on Python ≥ 3.11) | Full clips: 1.3e-5 logits, embeddings 3e-7 relative (ConvNeXT identical), every recording. Trailing partial clip of resampled files: ConvNeXT 0.049 logits at 22.05 kHz, 0.004 at 44.1/48 kHz; none on scores > 0.5 |
+| `test_whale_parity.py` | `HumpbackWhale`, `MultiSpeciesWhale` | the Kaggle SavedModels' own `score` signature, on the whole file | none beyond BMZ's requirements (`tensorflow`, `kagglehub`) | HumpbackWhale: 6e-5 logits. MultiSpeciesWhale: 1.1e-4 logits. No score > 0.5 on the test audio (no whales) |
 
 ### Models without a parity test yet
 
 Not yet scheduled: `BatDetect2`, `SeparationModel`,
-`YAMNet`, `HumpbackWhale`, `MultiSpeciesWhale`. `RanaSierraeCNN` needs none:
+`YAMNet`. `RanaSierraeCNN` needs none:
 the BMZ copy is its original release.
 
 Run all parity tests, or one model's:
@@ -148,6 +149,8 @@ Differences found so far (details and numbers in each module's docstring):
 | `BirdSetConvNeXT`, `BirdSetEfficientNetB1` | Trailing partial clip of a resampled file: BMZ zero-pads before resampling, BirdSet after | ConvNeXT up to 0.049 logits (22.05 kHz), none on scores > 0.5; full clips identical to float32 precision | accepted |
 | `BirdSetConvNeXT`, `BirdSetEfficientNetB1` | PowerToDB's 80 dB floor is relative to the max of the whole tensor: BMZ applies it per clip; upstream's `preprocess()` given a batch of clips applies it per batch | not measured; the test calls upstream one clip at a time | upstream behavior |
 | `BirdSetEfficientNetB1` | Clips that are mostly digital silence (zero-padded trailing clip, all-zero file) give logits of −5e5 to −3e7 and embedding values up to 8.5e5, in both BMZ and upstream | sigmoid scores 0 | upstream model behavior; tolerances are relative to max \|upstream\| |
+| `MultiSpeciesWhale` | Spectrogram crop: BMZ classified the first 128 of 161 frames, upstream the center 128 | up to 6.4 logits, 0.27 sigmoid | fixed: BMZ center-crops; logits within 1.1e-4 |
+| `HumpbackWhale` | Upstream's `score` rounds the hop down to a multiple of 0.03 s, so its 1 s hop is 0.99 s; BMZ's `clip_step=1.0` is exactly 1 s | up to 1.2 logits between same-numbered clips at 1 s; none at 0.9 s | upstream behavior |
 | `HawkEars2` | none (0.2 s file skipped by both) | 0 | |
 | `BirdNETGeomodel` | Year-round: a V4.0 export reads week -1/0 as week 47/48; BMZ (like `predict.py`) takes the max over weeks 1-48 | n/a | handled: BMZ never passes -1/0 to the model |
 | `BirdCODE`, `BirdMixIT` | none beyond per-clip vs whole-file resampling (BirdCODE) | ≤ 2e-3 | |
