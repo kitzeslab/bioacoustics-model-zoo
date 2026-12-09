@@ -136,6 +136,17 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
   of its networks' logits, as before. `HawkEars` supports tags 1.0.0 to 1.0.9
   (plus 1.0.7B and 1.0.9B).
 
+- **`BatDetect2` now processes 0.5 s clips by default (`sample_duration=0.5`),
+  instead of 10 s**, as upstream `batdetect2` does. Preprocessing normalizes over
+  the whole clip, so detections and scores change: on 1.5 s of bat calls, 45
+  detections above 0.3 instead of 37. `predict()` now returns one row per 0.5 s.
+  Pass `sample_duration=10` for the old clip length.
+- **`BatDetect2` now resamples audio with `resample_type="polyphase"`**
+  (`scipy.signal.resample_poly`), as upstream `batdetect2` does, instead of
+  OpenSoundscape's default, soxr_hq. Scores change slightly for audio not at
+  256 kHz: on 384 kHz bat recordings, by up to 0.005. With this and the new
+  default clip length, detections match upstream's `process_files` to within
+  2e-6 in score on mono bat recordings.
 - **HawkEars no longer calls the GitHub API to find checkpoints.** Each
   `HawkEars(...)` made three unauthenticated GitHub API calls, even when its
   checkpoints were cached. GitHub allows 60 such calls per hour, so loading
@@ -205,6 +216,8 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ### Fixed
 
+- **`BatDetect2.predict()` raised a `ValueError` if any clip had no detections**,
+  such as a trailing clip of a few milliseconds. Such clips now score 0.
 - **`MultiSpeciesWhale` now classifies the center of each 5 s window, as upstream
   does.** BMZ passed the first 128 of 161 spectrogram frames to the classifier;
   the model's own `score` function uses the center 128. Scores, embeddings and

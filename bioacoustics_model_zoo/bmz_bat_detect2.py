@@ -45,7 +45,18 @@ class BatDetect2Pre(AudioAugmentationPreprocessor):
 
 @register_bmz_model
 class BatDetect2(SpectrogramClassifier):
-    def __init__(self, checkpoint_path=None, sample_duration=10):
+    def __init__(self, checkpoint_path=None, sample_duration=0.5):
+        """BatDetect2 bat call detector and classifier
+
+        required package: `pip install batdetect2`
+
+        Args:
+            checkpoint_path: path to a batdetect2 checkpoint; None loads
+                batdetect2's default model [default: None]
+            sample_duration: length of audio (seconds) to process at a time
+                [default: 0.5, as the batdetect2 package uses]. Preprocessing
+                normalizes over the whole clip, so this affects the detections.
+        """
         try:
             import batdetect2
         except ImportError:
@@ -56,7 +67,7 @@ class BatDetect2(SpectrogramClassifier):
         super().__init__(
             architecture=bd.model.detector,
             classes=bd.targets.class_names,
-            sample_duration=10,
+            sample_duration=sample_duration,
             sample_rate=bd.audio_config.samplerate,
         )
         # no MPS support for 'take' operator
@@ -67,6 +78,9 @@ class BatDetect2(SpectrogramClassifier):
             sample_duration=sample_duration,
             sample_rate=bd.audio_config.samplerate,
         )
+        # upstream resamples each clip with scipy.signal.resample_poly
+        # (AudioConfig.resample.method="poly"); librosa's "polyphase" is the same
+        self.preprocessor.pipeline["load_audio"].params["resample_type"] = "polyphase"
         self.bd = bd
         # hard coding this could break custom checkpoints -> override after init if needed
         self.embedding_size = 32
@@ -277,6 +291,10 @@ class BatDetect2(SpectrogramClassifier):
                     sample.data.to(self.device),
                     detection_threshold=0,
                 )
+                if len(outs) == 0:
+                    # e.g. a trailing clip of a few ms: no detections, score 0
+                    batch_scores.append(np.zeros(len(self.classes), dtype=np.float32))
+                    continue
                 all_class_scores = np.stack([det.class_scores for det in outs])
                 if agg == "max":
                     class_scores = all_class_scores.max(axis=0)

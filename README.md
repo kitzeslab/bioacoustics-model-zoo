@@ -450,7 +450,9 @@ Usage:
 ```python
 import bioacoustics_model_zoo as bmz
 
-m = bmz.BatDetect2() # defaults to processing 10 seconds at a time
+m = bmz.BatDetect2() # defaults to processing 0.5 seconds at a time, like the batdetect2 package
+# Clip length affects the detections and the rows predict() returns. To change it:
+# m = bmz.BatDetect2(sample_duration=10)
 
 # generate dataframe of detected bat species with class, score, start/end time, low/high frequency
 m.label(['test.wav'], detection_threshold=0.2) 
