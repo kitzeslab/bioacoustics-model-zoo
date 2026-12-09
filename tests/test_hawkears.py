@@ -343,3 +343,86 @@ def test_list_hawkears_checkpoints_unknown_tag():
 
     with pytest.raises(ValueError, match="Unknown HawkEars1 release tag"):
         list_hawkears_checkpoints("1.0.10")
+
+
+@pytest.mark.skipif(SKIP_HAWKEARS, reason="HawkEars dependencies not available")
+def test_hawkears_spec_to_dict_round_trip():
+    """HawkEarsSpec saves plain values and rebuilds its transforms from them"""
+    import json
+    from bioacoustics_model_zoo.bmz_hawkears import hawkears_base_config
+
+    cfg = hawkears_base_config.BaseConfig()
+    cfg.audio = hawkears_base_config.Audio()
+    cfg.audio.max_audio_freq = 12000
+    settings = hawkears1_inference_settings("1.0.6")
+    spec = HawkEarsSpec(
+        cfg=cfg,
+        low_band=True,
+        mel_power=0.85,
+        low_band_settings=settings["low_band"],
+    )
+    spec.bypass = True
+    spec.set(extra=3)
+
+    d = spec.to_dict()
+    json.dumps(d)  # plain values only
+    restored = HawkEarsSpec.from_dict(d)
+    assert restored.low_band and restored.bypass
+    assert restored.mel_power == 0.85
+    assert restored.mel_transform.spectrogram.power == 0.85
+    assert restored.low_band_settings == settings["low_band"]
+    assert restored.linear_transform.win_length == settings["low_band"]["win_length"]
+    assert restored.cfg.audio.max_audio_freq == 12000
+    assert restored.params["extra"] == 3
+    # the default config is not changed
+    assert hawkears_base_config.BaseConfig().audio.max_audio_freq == 13000
+
+
+def _network_output(model, height=192):
+    model.network.to("cpu").eval()
+    x = torch.rand(2, 1, height, 384, generator=torch.Generator().manual_seed(0))
+    with torch.no_grad():
+        return model.network(x)
+
+
+@pytest.mark.skipif(SKIP_HAWKEARS, reason="HawkEars dependencies not available")
+def test_hawkears_save_load_keeps_version_calibration_and_preprocessor(tmp_path):
+    model = HawkEars(version="1.0.6")
+    model.preprocessor.pipeline["load_audio"].set(resample_type="scipy")
+    path = tmp_path / "model.pt"
+    model.save(path)
+
+    loaded = HawkEars.load(path)
+    assert loaded.version == "1.0.6"
+    assert loaded.classes == model.classes
+    assert loaded.network.calibrate  # classes unchanged: upstream's scores
+    assert loaded.preprocessor.pipeline["load_audio"].params["resample_type"] == "scipy"
+    assert loaded.preprocessor.pipeline["to_spec"].mel_power == 0.85
+    torch.testing.assert_close(_network_output(loaded), _network_output(model))
+
+
+@pytest.mark.skipif(SKIP_HAWKEARS, reason="HawkEars dependencies not available")
+def test_hawkears_save_load_new_classes(tmp_path):
+    model = HawkEars()
+    model.change_classes(["a", "b"])
+    path = tmp_path / "model.pt"
+    model.save(path)
+
+    loaded = HawkEars.load(path)
+    assert loaded.classes == ["a", "b"]
+    assert not loaded.network.calibrate
+    torch.testing.assert_close(_network_output(loaded), _network_output(model))
+
+
+@pytest.mark.skipif(SKIP_HAWKEARS, reason="HawkEars dependencies not available")
+def test_hawkears_save_load_low_band(tmp_path):
+    model = HawkEars_Low_Band(version="1.0.7")
+    path = tmp_path / "model.pt"
+    model.save(path)
+
+    loaded = HawkEars.load(path)  # builds the saved class
+    assert isinstance(loaded, HawkEars_Low_Band)
+    assert loaded.version == "1.0.7"
+    torch.testing.assert_close(
+        _network_output(loaded, height=64), _network_output(model, height=64)
+    )

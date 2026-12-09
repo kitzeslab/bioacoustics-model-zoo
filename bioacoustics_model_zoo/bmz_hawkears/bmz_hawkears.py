@@ -1,6 +1,8 @@
+import inspect
 import re
 import warnings
 import numpy as np
+import pandas as pd
 from pathlib import Path
 
 try:
@@ -15,8 +17,10 @@ from opensoundscape.preprocess.preprocessors import AudioAugmentationPreprocesso
 from opensoundscape.preprocess.actions import BaseAction
 import opensoundscape
 from opensoundscape import CNN
-from opensoundscape.ml.cnn import register_model_cls
+from opensoundscape.ml.cnn import register_model_cls, MODEL_CLS_DICT
 from opensoundscape.preprocess.actions import register_action_cls
+from opensoundscape.preprocess.preprocessors import PREPROCESSOR_CLS_DICT
+from opensoundscape.preprocess import io as opso_io
 
 from bioacoustics_model_zoo.bmz_hawkears import hawkears_base_config
 from bioacoustics_model_zoo.bmz_hawkears.utils import list_hawkears_checkpoints
@@ -136,6 +140,29 @@ def hawkears1_inference_settings(version):
         )
     settings = [s for first, s in _HAWKEARS1_INFERENCE_SETTINGS if tag >= first][-1]
     return dict(settings)
+
+
+def _cfg_to_dict(cfg):
+    """the audio settings of a HawkEars config, as a dict of plain values"""
+    values = {}
+    for key in dir(cfg.audio):
+        if key.startswith("_"):
+            continue
+        value = getattr(cfg.audio, key)
+        if isinstance(value, (bool, int, float, str)):
+            values[key] = value
+    return {"audio": values}
+
+
+def _cfg_from_dict(cfg_dict):
+    """a HawkEars config with the audio settings saved by `_cfg_to_dict`"""
+    cfg = hawkears_base_config.BaseConfig()
+    # BaseConfig.audio is a class attribute shared by every BaseConfig:
+    # give this config its own Audio before changing it
+    cfg.audio = hawkears_base_config.Audio()
+    for key, value in cfg_dict["audio"].items():
+        setattr(cfg.audio, key, value)
+    return cfg
 
 
 def _log1mexp(x):
@@ -296,6 +323,40 @@ class HawkEarsSpec(BaseAction):
         )
         self.mel_transform.to(self.device)
 
+    def to_dict(self, ignore_attributes=()):
+        """export to a dictionary of plain values; re-load with `.from_dict()`
+
+        Stores the arguments to __init__ rather than the torchaudio transforms,
+        which `from_dict` rebuilds.
+        """
+        return {
+            "class": opso_io.build_name(type(self)),
+            "params": self.params.to_dict(),
+            "is_augmentation": self.is_augmentation,
+            "bypass": self.bypass,
+            "init_kwargs": {
+                "cfg": _cfg_to_dict(self.cfg),
+                "low_band": self.low_band,
+                "device": str(self.device),
+                "mel_power": self.mel_power,
+                "low_band_settings": dict(self.low_band_settings),
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, dict):
+        """initialize from a dictionary created by `.to_dict()`"""
+        if "init_kwargs" not in dict:
+            # saved by an earlier version, with every attribute
+            return super().from_dict(dict)
+        kwargs = dict["init_kwargs"].copy()
+        kwargs["cfg"] = _cfg_from_dict(kwargs["cfg"])
+        instance = cls(**kwargs)
+        instance.params = pd.Series(dict["params"], dtype="object")
+        instance.is_augmentation = dict["is_augmentation"]
+        instance.bypass = dict["bypass"]
+        return instance
+
     def _normalize(self, spec):
         """normalize values to have max=1"""
         max = spec.max()
@@ -364,6 +425,118 @@ class HawkEarsSpec(BaseAction):
 
         # update the AudioSample's .data in-place
         sample.data = torch.tensor(spec).unsqueeze(0)
+
+
+def _save_hawkears(model, path, init_kwargs, save_hooks, pickle, error):
+    """save a HawkEars1 model; the dictionary also stores HawkEars' init arguments
+
+    The dictionary has the keys of opensoundscape's CNN.save(), plus
+    "hawkears_init_kwargs" (arguments to rebuild the model with its original
+    checkpoints and settings) and "calibrate" (the ensemble's calibration flag).
+    """
+    if pickle:
+        return CNN.save(model, path, save_hooks=save_hooks, pickle=True, error=error)
+
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "weights": model.network.state_dict(),
+            "class": opso_io.build_name(model),
+            "opensoundscape_version": opensoundscape.__version__,
+            "architecture": type(model).__name__,
+            "classes": list(model.classes),
+            "sample_duration": model.sample_duration,
+            "sample_rate": model.sample_rate,
+            "single_target": model.single_target,
+            "preprocessor_dict": model.preprocessor.to_dict(),
+            "preprocessor_cls": opso_io.build_name(type(model.preprocessor)),
+            "hawkears_init_kwargs": init_kwargs,
+            "calibrate": getattr(model.network, "calibrate", None),
+        },
+        path,
+    )
+
+
+def _load_hawkears(cls, path, device, unpickle, **init_kwargs):
+    """load a HawkEars1 model saved with `_save_hawkears` (or an earlier .save())
+
+    Args:
+        cls: the class whose .load() was called
+        path, device, unpickle: see HawkEars.load()
+        init_kwargs: passed to the class's __init__, overriding saved arguments
+    """
+    loaded_content = torch.load(path, map_location="cpu", weights_only=not unpickle)
+
+    opso_version = (
+        loaded_content.pop("opensoundscape_version")
+        if isinstance(loaded_content, dict)
+        else loaded_content.opensoundscape_version
+    )
+    if opso_version != opensoundscape.__version__:
+        warnings.warn(
+            f"Model was saved with OpenSoundscape version {opso_version}, "
+            f"but you are currently using version {opensoundscape.__version__}. "
+            "This might not be an issue but you should confirm that the model behaves as expected."
+        )
+
+    if not isinstance(loaded_content, dict):
+        model = loaded_content  # entire pickled object, not dictionary
+        if device is not None:
+            model.device = device
+        return model
+
+    # build the saved class (e.g. HawkEars_Low_Band, even from HawkEars.load())
+    model_cls = MODEL_CLS_DICT.get(loaded_content.get("class"), cls)
+    if not issubclass(model_cls, cls) and not issubclass(cls, model_cls):
+        raise TypeError(
+            f"{path} holds a {loaded_content.get('class')} model; "
+            f"load it with that class's .load() instead of {cls.__name__}.load()"
+        )
+
+    saved_kwargs = loaded_content.get("hawkears_init_kwargs")
+    legacy_file = saved_kwargs is None
+    if legacy_file:
+        warnings.warn(
+            "This file was saved by an earlier version of bioacoustics_model_zoo, "
+            "which did not record the HawkEars version or settings. Loading it with "
+            "the default arguments and the default preprocessor; pass e.g. "
+            "version='1.0.7' to .load() if the model was created with other arguments."
+        )
+        saved_kwargs = {}
+    kwargs = dict(saved_kwargs)
+    if "cfg" in kwargs:
+        kwargs["cfg"] = _cfg_from_dict(kwargs["cfg"])
+    kwargs.update(init_kwargs)
+    # subclasses such as HawkEars_Low_Band fix some arguments of HawkEars
+    accepted = inspect.signature(model_cls.__init__).parameters
+    kwargs = {k: v for k, v in kwargs.items() if k in accepted}
+
+    # initializing with random weights is not supported, so build the model from
+    # its original checkpoints (this provides the correct architectures)
+    model = model_cls(**kwargs)
+
+    # only replace the classifier heads if the classes changed: replacing them
+    # also turns off upstream's score calibration
+    if list(loaded_content["classes"]) != list(model.classes):
+        model.change_classes(loaded_content["classes"])
+    if loaded_content.get("calibrate") is not None:
+        model.network.calibrate = loaded_content["calibrate"]
+
+    model.network.load_state_dict(loaded_content["weights"])
+
+    # restore the saved preprocessor, including any changes made to it. Files
+    # saved by earlier versions hold a HawkEarsSpec without the version's
+    # inference settings, so they keep the preprocessor built by __init__
+    if not legacy_file:
+        preprocessor_cls = PREPROCESSOR_CLS_DICT[loaded_content["preprocessor_cls"]]
+        model.preprocessor = preprocessor_cls.from_dict(
+            loaded_content["preprocessor_dict"]
+        )
+
+    if device is not None:
+        model.device = device
+    model.network.to(model.device)
+    return model
 
 
 @register_bmz_model
@@ -609,49 +782,49 @@ class HawkEars(CNN):
         else:  # ensemble of models with .head.fc layers
             return self.freeze_layers_except([m.head.fc for m in self.network.models])
 
+    def save(self, path, save_hooks=False, pickle=False, error="raise"):
+        """save the model to a file; re-load with `HawkEars.load(path)`
+
+        Args: see opensoundscape.CNN.save()
+
+        With pickle=False (recommended), saves a dictionary with the weights, the
+        classes, the preprocessor (including changes to it), the HawkEars version
+        and model type, and whether the ensemble's scores are calibrated.
+        Loading it downloads (or reuses cached) original checkpoints to build the
+        architecture, then loads the saved weights.
+        """
+        init_kwargs = {
+            "version": self.version,
+            "load_lowband_model": self.is_lowband_model,
+            "load_embedding_model": self.is_embedding_model,
+            "cfg": _cfg_to_dict(self.cfg),
+        }
+        _save_hawkears(self, path, init_kwargs, save_hooks, pickle, error)
+
     @classmethod
-    def load(cls, path):
+    def load(cls, path, device=None, unpickle=True, **kwargs):
         """reload object after saving to file with .save()
 
         Args:
             path: path to file saved using .save()
+            device: device to load the model onto, e.g. "cpu" or "cuda:0"
+                [default: None] keeps the device chosen by __init__
+            unpickle: if True, passes `weights_only=False` to torch.load().
+                Needed for files saved with pickle=True, and for dictionaries
+                saved before the HawkEars preprocessor saved plain values.
+                Only load files you trust with unpickle=True. [default: True]
+            **kwargs: passed to __init__, overriding the saved arguments, e.g.
+                cache_dir, force_reload, verbose; or version, for a file saved
+                before the version was saved
+
         Returns:
-            new HawkEars instance
+            new HawkEars instance (of the class that was saved, e.g.
+            HawkEars_Low_Band)
 
         Note: Note that if you used pickle=True when saving, the model object
         might not load properly across different versions of OpenSoundscape.
-
-        Note: modifications to preprocessor are not retained when
-        saving/loading, unless .pickle format is used
         """
-        loaded_content = torch.load(path)
-
-        opso_version = (
-            loaded_content.pop("opensoundscape_version")
-            if isinstance(loaded_content, dict)
-            else loaded_content.opensoundscape_version
-        )
-        if opso_version != opensoundscape.__version__:
-            warnings.warn(
-                f"Model was saved with OpenSoundscape version {opso_version}, "
-                f"but you are currently using version {opensoundscape.__version__}. "
-                "This might not be an issue but you should confirm that the model behaves as expected."
-            )
-
-        if isinstance(loaded_content, dict):
-            # initialize with random weights is not currently supported, so init as normal
-            # from checkpoints (this provides the correct architectures)
-            model = cls()
-            # update all classifier heads based on the class list
-            model.change_classes(loaded_content["classes"])
-            # load up the weights and instantiate from dictionary keys
-            # including the weights of custom classifier heads
-            state_dict = loaded_content.pop("weights")
-            model.network.load_state_dict(state_dict)
-        else:
-            model = loaded_content  # entire pickled object, not dictionary
-
-        return model
+        return _load_hawkears(cls, path, device, unpickle, **kwargs)
 
     def recreate_clf(self):
         # use appropriate output dimensions (`len(self.classes)`) for each sub-model's fc layer
@@ -929,53 +1102,44 @@ class HawkEars_v010(CNN):
         # so we can freeze all except each model's .fc
         return self.freeze_layers_except([m.head.fc for m in self.network.models])
 
+    def save(self, path, save_hooks=False, pickle=False, error="raise"):
+        """save the model to a file; re-load with `HawkEars_v010.load(path)`
+
+        Args: see opensoundscape.CNN.save()
+
+        With pickle=False (recommended), saves a dictionary with the weights, the
+        classes, the preprocessor (including changes to it) and whether the
+        ensemble's scores are calibrated.
+        """
+        init_kwargs = {"cfg": _cfg_to_dict(self.cfg)}
+        _save_hawkears(self, path, init_kwargs, save_hooks, pickle, error)
+
     @classmethod
-    def load(cls, path, ckpt_stem=None):
+    def load(cls, path, ckpt_stem=None, device=None, unpickle=True, **kwargs):
         """reload object after saving to file with .save()
 
         Args:
             path: path to file saved using .save()
             ckpt_stem: path or URL containing checkpoint files for all ensembled models
                 (pass a local path if you have already downloaded the checkpoints; if None,
-                will check if present in current directory otherwise download from GitHub)
+                downloads them from GitHub or uses cached copies)
+            device: device to load the model onto, e.g. "cpu" or "cuda:0"
+                [default: None] keeps the device chosen by __init__
+            unpickle: if True, passes `weights_only=False` to torch.load().
+                Needed for files saved with pickle=True, and for dictionaries
+                saved before the HawkEars preprocessor saved plain values.
+                Only load files you trust with unpickle=True. [default: True]
+            **kwargs: passed to __init__, e.g. cache_dir, force_reload
 
         Returns:
-            new HawkEars instance
+            new HawkEars_v010 instance
 
         Note: Note that if you used pickle=True when saving, the model object
         might not load properly across different versions of OpenSoundscape.
-
-        Note: modifications to preprocessor are not retained when
-        saving/loading, unless .pickle format is used
         """
-        loaded_content = torch.load(path)
-
-        opso_version = (
-            loaded_content.pop("opensoundscape_version")
-            if isinstance(loaded_content, dict)
-            else loaded_content.opensoundscape_version
+        return _load_hawkears(
+            cls, path, device, unpickle, ckpt_stem=ckpt_stem, **kwargs
         )
-        if opso_version != opensoundscape.__version__:
-            warnings.warn(
-                f"Model was saved with OpenSoundscape version {opso_version}, "
-                f"but you are currently using version {opensoundscape.__version__}. "
-                "This might not be an issue but you should confirm that the model behaves as expected."
-            )
-
-        if isinstance(loaded_content, dict):
-            # initialize with random weights is not currently supported, so init as normal
-            # from checkpoints (this provides the correct architectures)
-            model = cls(ckpt_stem=ckpt_stem)
-            # update all classifier heads based on the class list
-            model.change_classes(loaded_content["classes"])
-            # load up the weights and instantiate from dictionary keys
-            # including the weights of custom classifier heads
-            state_dict = loaded_content.pop("weights")
-            model.network.load_state_dict(state_dict)
-        else:
-            model = loaded_content  # entire pickled object, not dictionary
-
-        return model
 
     @property
     def ensemble_list(self):  # TODO: could this just be self.network.models instead?

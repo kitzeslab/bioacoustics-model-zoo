@@ -157,6 +157,25 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 - **`Perch2LiteRT.forward()` raised a `TypeError` on every call.** Its
   `return_values` argument is renamed to `targets`, matching `Perch2.forward()`.
+- **HawkEars models saved with `.save()` (the default, `pickle=False`) now
+  reload correctly with `.load()`.** Before, `load()`:
+  - failed on recent torch, which loads with `weights_only=True` by default;
+  - rebuilt the default model (version 1.0.8, standard ensemble), so files from
+    other versions failed to load and low-band files raised
+    `NotImplementedError`;
+  - always replaced the classifier heads, which turned off score calibration
+    even when the classes were unchanged;
+  - discarded changes to the preprocessor.
+
+  `save()` now also stores the HawkEars version, the model type and config,
+  and whether scores are calibrated. `HawkEarsSpec` now saves its settings as
+  plain values instead of pickled torchaudio transforms. `load()` rebuilds the
+  saved model type and version, and replaces the heads only if the classes
+  changed. It also restores the saved preprocessor, including changes to it,
+  and takes `device`, `unpickle` and `__init__` arguments such as
+  `cache_dir`. Files saved before this change load with the default
+  arguments and preprocessor, with a warning. Pass e.g. `version="1.0.7"` to
+  `load()` for those.
 
 ### Removed
 
