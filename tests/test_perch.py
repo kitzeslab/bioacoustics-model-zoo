@@ -12,6 +12,7 @@ try:
     import tensorflow as tf
     import opensoundscape
     from bioacoustics_model_zoo import Perch
+
     HAS_PERCH_DEPS = True
 except ImportError:
     HAS_PERCH_DEPS = False
@@ -41,11 +42,12 @@ def fake_perch_kaggle_dir(tmp_path):
 def mocked_perch(fake_perch_kaggle_dir):
     """Construct Perch with the Kaggle download and SavedModel load mocked out."""
     mock_tf_model = MagicMock()
-    with patch(
-        "kagglehub.model_download", return_value=str(fake_perch_kaggle_dir)
-    ) as mock_download, patch(
-        "tensorflow.saved_model.load", return_value=mock_tf_model
-    ) as mock_load:
+    with (
+        patch(
+            "kagglehub.model_download", return_value=str(fake_perch_kaggle_dir)
+        ) as mock_download,
+        patch("tensorflow.saved_model.load", return_value=mock_tf_model) as mock_load,
+    ):
         model = Perch()
     return model, mock_download, mock_load, mock_tf_model
 
@@ -87,8 +89,8 @@ class TestPerch:
 def test_perch_missing_dependencies():
     """Test that Perch raises appropriate error when dependencies are missing."""
     from bioacoustics_model_zoo import Perch
-    
+
     with pytest.raises(ImportError) as exc_info:
         Perch()
-    
+
     assert "requires" in str(exc_info.value).lower()

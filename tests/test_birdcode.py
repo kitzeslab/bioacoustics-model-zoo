@@ -30,7 +30,9 @@ try:
 except ImportError:
     HAS_BIRDCODE_DEPS = False
 
-AUDIO = "tests/data/birds_10s.wav"  # 10.13 s at 32 kHz: two full clips and a partial one
+AUDIO = (
+    "tests/data/birds_10s.wav"  # 10.13 s at 32 kHz: two full clips and a partial one
+)
 LABELS = ["Turdus migratorius", "Cardinalis cardinalis", "Not a bird"]
 FRAME_RATE = 7.6
 FRAMES_PER_CLIP = 38  # 5 s * 7.6 frames/s
@@ -58,7 +60,9 @@ if HAS_BIRDCODE_DEPS:
 
         def forward(self, x):
             hop = x.shape[1] // FRAMES_PER_CLIP
-            frames = x[:, : FRAMES_PER_CLIP * hop].reshape(x.shape[0], FRAMES_PER_CLIP, hop)
+            frames = x[:, : FRAMES_PER_CLIP * hop].reshape(
+                x.shape[0], FRAMES_PER_CLIP, hop
+            )
             features = torch.stack([frames.abs().mean(-1), frames.std(-1)], dim=-1)
             return self.proj(features * 10)
 
@@ -101,7 +105,9 @@ def audio_48k(tmp_path):
 @requires_birdcode
 class TestBirdCODEInit:
     def test_attributes(self, model, mock_hub):
-        mock_hub.assert_called_once_with("EarthSpeciesProject/sed-birdcode", revision=None)
+        mock_hub.assert_called_once_with(
+            "EarthSpeciesProject/sed-birdcode", revision=None
+        )
         assert list(model.classes) == LABELS
         assert model.sample_duration == 5.0
         assert model.preprocessor.sample_rate == 32000
@@ -113,10 +119,15 @@ class TestBirdCODEInit:
 
     def test_version_is_passed_as_revision(self, mock_hub):
         BirdCODE(version="abc123", device="cpu")
-        mock_hub.assert_called_once_with("EarthSpeciesProject/sed-birdcode", revision="abc123")
+        mock_hub.assert_called_once_with(
+            "EarthSpeciesProject/sed-birdcode", revision="abc123"
+        )
 
     def test_resamples_with_kaiser_best(self, model):
-        assert model.preprocessor.pipeline.load_audio.params["resample_type"] == "kaiser_best"
+        assert (
+            model.preprocessor.pipeline.load_audio.params["resample_type"]
+            == "kaiser_best"
+        )
 
     def test_missing_resampy_raises(self, mock_hub):
         with patch.dict(sys.modules, {"resampy": None}):
@@ -162,7 +173,8 @@ class TestBirdCODEDevice:
 
     def test_default_device_keeps_cuda(self, mock_hub):
         with patch(
-            "opensoundscape.ml.cnn._gpu_if_available", return_value=torch.device("cuda:0")
+            "opensoundscape.ml.cnn._gpu_if_available",
+            return_value=torch.device("cuda:0"),
         ):
             model = BirdCODE()
         assert model.device == torch.device("cuda:0")
@@ -189,7 +201,10 @@ class TestBirdCODEInference:
         starts = frames.index.get_level_values("start_time").to_numpy()
         ends = frames.index.get_level_values("end_time").to_numpy()
         expected = np.concatenate(
-            [clip_start + np.arange(FRAMES_PER_CLIP) / FRAME_RATE for clip_start in (0, 5, 10)]
+            [
+                clip_start + np.arange(FRAMES_PER_CLIP) / FRAME_RATE
+                for clip_start in (0, 5, 10)
+            ]
         )
         np.testing.assert_allclose(starts, expected)
         np.testing.assert_allclose(ends - starts, 1 / FRAME_RATE)
@@ -234,7 +249,9 @@ class TestBirdCODEInference:
         ) as resample:
             scores = model.predict([audio_48k], progress_bar=False)
         assert resample.call_count == len(scores)
-        assert {c.kwargs["res_type"] for c in resample.call_args_list} == {"kaiser_best"}
+        assert {c.kwargs["res_type"] for c in resample.call_args_list} == {
+            "kaiser_best"
+        }
 
     def test_generate_cams_not_implemented(self, model):
         with pytest.raises(NotImplementedError):

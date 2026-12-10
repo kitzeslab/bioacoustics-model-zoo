@@ -160,10 +160,14 @@ class BirdSetConvNeXT(SpectrogramClassifier):
             path (str): local file path
             device (torch.device, optional): device to load model on
         """
-        trained_model_content = torch.load(path, map_location=device,weights_only=False)
-        m=cls()
-        m.change_classes(trained_model_content['classes'])
-        m.network.load_state_dict(trained_model_content['weights']) 
+        trained_model_content = torch.load(
+            path, map_location=device, weights_only=False
+        )
+        m = cls()
+        m.change_classes(trained_model_content["classes"])
+        m.network.load_state_dict(trained_model_content["weights"])
         # re-apply any custom preprocessing
-        m.preprocessor = preprocessor_from_dict(trained_model_content['preprocessor_dict'])
+        m.preprocessor = preprocessor_from_dict(
+            trained_model_content["preprocessor_dict"]
+        )
         return m

@@ -149,7 +149,7 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
         # Load the model.
         model_path = kagglehub.model_download(handle)
         tf_model = tf.saved_model.load(model_path)
-       
+
         # load class list (based on example from https://tfhub.dev/google/yamnet/1)
         class_map_path = tf_model.class_map_path().numpy()
         class_names = class_names_from_csv(
@@ -162,7 +162,7 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
             sample_duration=input_duration,
             sample_rate=16000,
         )
-        
+
         self.tf_model = tf_model
 
         self.sample_duration = self.input_duration = input_duration
@@ -233,7 +233,9 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
                 # failed to load, and was replaced by a placeholder which has the first
                 # sample's file and start time: look up the original (not shuffled)
                 file, start, _ = dataloader.dataset.dataset.label_df.index[i]
-                logits.append(np.full((1, len(self._original_classes)), np.nan, "float32"))
+                logits.append(
+                    np.full((1, len(self._original_classes)), np.nan, "float32")
+                )
                 embeddings.append(np.full((1, self.embedding_size), np.nan, "float32"))
                 start_times.append(start)
                 files.append(str(file))
@@ -322,11 +324,15 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
         # put predictions in a DataFrame with multi-index
         preds = pd.DataFrame(
             index=pd.MultiIndex.from_arrays(
-                [files, start_times, np.round(np.array(start_times) + FRAME_DURATION, 10)],
+                [
+                    files,
+                    start_times,
+                    np.round(np.array(start_times) + FRAME_DURATION, 10),
+                ],
                 names=["file", "start_time", "end_time"],
             ),
             data=preds,
-            columns=self.classes
+            columns=self.classes,
         )
 
         return preds
@@ -372,7 +378,11 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
             # put embeddings in DataFrame with multi-index like .predict()
             embeddings = pd.DataFrame(
                 index=pd.MultiIndex.from_arrays(
-                    [files, start_times, np.round(np.array(start_times) + FRAME_DURATION, 10)],
+                    [
+                        files,
+                        start_times,
+                        np.round(np.array(start_times) + FRAME_DURATION, 10),
+                    ],
                     names=["file", "start_time", "end_time"],
                 ),
                 data=embeddings,
@@ -383,7 +393,11 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
                 # put predictions in a DataFrame with same index as embeddings
                 preds = pd.DataFrame(
                     index=pd.MultiIndex.from_arrays(
-                        [files, start_times, np.round(np.array(start_times) + FRAME_DURATION, 10)],
+                        [
+                            files,
+                            start_times,
+                            np.round(np.array(start_times) + FRAME_DURATION, 10),
+                        ],
                         names=["file", "start_time", "end_time"],
                     ),
                     data=preds,
