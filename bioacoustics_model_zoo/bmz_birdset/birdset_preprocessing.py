@@ -128,7 +128,7 @@ class BirdsetPreprocessor(BasePreprocessor):
 
         self.pipeline = pd.Series(
             {
-                "load_audio": AudioClipLoader(sample_rate=None),
+                "load_audio": AudioClipLoader(),
                 # if we are augmenting and get a long file, take a random trim from it
                 "random_trim_audio": AudioTrim(
                     target_duration=sample_duration,
@@ -161,8 +161,11 @@ class BirdsetPreprocessor(BasePreprocessor):
                 "overlay": (
                     Overlay(
                         is_augmentation=True,
-                        overlay_df=pd.DataFrame() if overlay_df is None else overlay_df,
+                        overlay_samples=(
+                            pd.DataFrame() if overlay_df is None else overlay_df
+                        ),
                         update_labels=True,
+                        break_on_key="overlay",
                     )
                 ),
                 # add vertical (time) and horizontal (frequency) masking bars

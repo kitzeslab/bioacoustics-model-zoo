@@ -1,4 +1,4 @@
-__version__ = "0.12.1"
+__version__ = "0.14.0"
 
 import torch
 from bioacoustics_model_zoo import utils
@@ -15,186 +15,83 @@ from bioacoustics_model_zoo.cache import (
 # import a sample audio file and path to that file in the top-level API
 from opensoundscape import birds, birds_path
 
-# handle optional dependencies
-try:
-    import tensorflow as tf
-except:
-    # allow use without tensorflow
-    tf = None
-
-try:
-    import ai_edge_litert
-except:
-    # allow use without tflite
-    ai_edge_litert = None
-
-try:
-    import timm
-except:
-    timm = None
-
-try:
-    import torchaudio
-except:
-    torchaudio = None
-
-try:
-    import transformers
-except:
-    transformers = None
+# Model classes are always imported, even when a model's optional dependencies
+# (tensorflow, ai-edge-litert, timm, transformers, hawkears, ...) are missing:
+# each model module imports its optional packages only when the model is used,
+# and raises an informative ImportError then. This keeps the real classes (with
+# their docstrings and signatures) visible to documentation tools and IDEs, and
+# registers every model in list_models().
 
 # import with leading underscore to hide from torch.hub.list()
 from opensoundscape import CNN as _CNN
 
-# each function we import will be visible in bmz.utils.list_models()
+# each class decorated with @register_bmz_model is visible in bmz.utils.list_models()
 
+# BirdNET (ai-edge-litert or tensorflow)
+from bioacoustics_model_zoo import birdnet
+from bioacoustics_model_zoo.birdnet import (
+    BirdNET,  # deprecated alias for BirdNET_V2
+    BirdNET_V2,
+    BirdNET_V3,
+    BirdNETOccurrenceModel,
+)
+from bioacoustics_model_zoo import birdnet_geomodel
+from bioacoustics_model_zoo.birdnet_geomodel import BirdNETGeomodel
 
-class MissingTFDependency:
-    """Tensorflow dependency missing! try `pip install tensorflow`"""
+# Perch v2 via LiteRT (ai-edge-litert) and ONNX
+from bioacoustics_model_zoo import perch_v2_litert
+from bioacoustics_model_zoo.perch_v2_litert import Perch2LiteRT
+from bioacoustics_model_zoo import perch_v2_onnx
+from bioacoustics_model_zoo.perch_v2_onnx import Perch2ONNX
 
-    def __init__(self, *args, **kwargs):
-        raise ImportError(
-            "Tensorflow is required to use this model and was not found in the environment"
-        )
+# tensorflow models
+from bioacoustics_model_zoo import mixit_separation
+from bioacoustics_model_zoo.mixit_separation import SeparationModel
+from bioacoustics_model_zoo import yamnet
+from bioacoustics_model_zoo.yamnet import YAMNet
+from bioacoustics_model_zoo import perch, perch_v2
+from bioacoustics_model_zoo.perch import Perch
+from bioacoustics_model_zoo.perch_v2 import Perch2
+from bioacoustics_model_zoo import humpback_whale
+from bioacoustics_model_zoo.humpback_whale import HumpbackWhale
+from bioacoustics_model_zoo import multispecies_whale
+from bioacoustics_model_zoo.multispecies_whale import MultiSpeciesWhale
 
+# HawkEars v1 (timm, opencv-python)
+from bioacoustics_model_zoo import bmz_hawkears
+from bioacoustics_model_zoo.bmz_hawkears.bmz_hawkears import (
+    HawkEars,
+    HawkEars_Embedding,
+    HawkEars_Low_Band,
+    HawkEars_v010,
+)
 
-class MissingTFLiteDependency:
-    """ai_edge_litert (tflite) dependency missing! try `pip install ai-edge-litert`"""
+# HawkEars v2 (hawkears)
+from bioacoustics_model_zoo.bmz_hawkears.bmz_hawkears2 import HawkEars2
 
-    def __init__(self, *args, **kwargs):
-        raise ImportError(
-            "ai_edge_litert (tflite) is required to use this model and was not found in the environment"
-        )
+# BirdSet (transformers)
+from bioacoustics_model_zoo import bmz_birdset
+from bioacoustics_model_zoo.bmz_birdset import (
+    bmz_birdset_convnext,
+    bmz_birdset_efficientnetB1,
+    birdset_preprocessing,
+)
+from bioacoustics_model_zoo.bmz_birdset.bmz_birdset_convnext import BirdSetConvNeXT
+from bioacoustics_model_zoo.bmz_birdset.bmz_birdset_efficientnetB1 import (
+    BirdSetEfficientNetB1,
+)
 
+# BirdCODE (sound-event-detection, resampy)
+from bioacoustics_model_zoo import birdcode
+from bioacoustics_model_zoo.birdcode import BirdCODE
 
-# tflite requirement
-if ai_edge_litert is None and tensorflow is None:
+# Bird MixIT (safetensors)
+from bioacoustics_model_zoo import bird_mixit
+from bioacoustics_model_zoo.bird_mixit import BirdMixIT
 
-    @register_bmz_model
-    class BirdNET(MissingTFLiteDependency):
+# BatDetect2 (batdetect2)
+from bioacoustics_model_zoo.bmz_bat_detect2 import BatDetect2
 
-        pass
-
-    @register_bmz_model
-    class BirdNETOccurrenceModel(MissingTFLiteDependency):
-
-        pass
-
-else:
-    from bioacoustics_model_zoo.birdnet import BirdNET, BirdNETOccurrenceModel
-
-# tensorflow requirement
-if tf is None:
-
-    @register_bmz_model
-    class SeparationModel(MissingTFDependency):
-        pass
-
-    @register_bmz_model
-    class YAMNet(MissingTFDependency):
-        pass
-
-    @register_bmz_model
-    class Perch(MissingTFDependency):
-        pass
-
-    @register_bmz_model
-    class Perch2(MissingTFDependency):
-        pass
-
-    @register_bmz_model
-    class Nighthawk(MissingTFDependency):
-        pass
-
-else:
-    from bioacoustics_model_zoo.mixit_separation import SeparationModel
-    from bioacoustics_model_zoo.yamnet import YAMNet
-    from bioacoustics_model_zoo.perch import Perch
-    from bioacoustics_model_zoo.perch_v2 import Perch2
-    from bioacoustics_model_zoo import birdnet
-    from bioacoustics_model_zoo import mixit_separation
-    from bioacoustics_model_zoo import yamnet
-    from bioacoustics_model_zoo import perch, perch_v2
-    from bioacoustics_model_zoo import nighthawk
-    from bioacoustics_model_zoo.nighthawk import Nighthawk
-
-
-# timm and torchaudio requirement
-class MissingHawkearsDependency:
-    """HawkEars dependency missing! try `pip install timm torchaudio`"""
-
-    def __init__(self, *args, **kwargs):
-        raise ImportError(
-            "timm and torchaudio packages are required to use this model and at least one was not found in the environment"
-        )
-
-
-if timm is None or torchaudio is None:
-
-    @register_bmz_model
-    class HawkEars(MissingHawkearsDependency):
-        pass
-
-    @register_bmz_model
-    class HawkEars_Embedding(MissingHawkearsDependency):
-        pass
-
-    @register_bmz_model
-    class HawkEars_Low_Band(MissingHawkearsDependency):
-        pass
-
-    @register_bmz_model
-    class HawkEars_v010(MissingHawkearsDependency):
-        pass
-
-else:
-    from bioacoustics_model_zoo.hawkears.hawkears import (
-        HawkEars,
-        HawkEars_Embedding,
-        HawkEars_Low_Band,
-        HawkEars_v010,
-    )
-    from bioacoustics_model_zoo import hawkears
-
-
-class MissingBirdSetDependency:
-    """BirdSetConvNeXT dependency missing!
-
-    try:
-    pip install torch torchaudio torchvision transformers
-    """
-
-    def __init__(self, *args, **kwargs):
-        raise ImportError(
-            """BirdSetConvNeXT dependency missing!
-
-            try:
-            pip install torch torchaudio torchvision transformers
-            """
-        )
-
-
-if transformers is None or torchaudio is None:
-
-    @register_bmz_model
-    class BirdSetConvNeXT(MissingBirdSetDependency):
-        pass
-
-    @register_bmz_model
-    class BirdSetEfficientNetB1(MissingBirdSetDependency):
-        pass
-
-else:
-    from bioacoustics_model_zoo import bmz_birdset
-    from bioacoustics_model_zoo.bmz_birdset import (
-        bmz_birdset_convnext,
-        bmz_birdset_efficientnetB1,
-        birdset_preprocessing,
-    )
-    from bioacoustics_model_zoo.bmz_birdset.bmz_birdset_convnext import BirdSetConvNeXT
-    from bioacoustics_model_zoo.bmz_birdset.bmz_birdset_efficientnetB1 import (
-        BirdSetEfficientNetB1,
-    )
-
+# no optional dependencies
 from bioacoustics_model_zoo import rana_sierrae_cnn
 from bioacoustics_model_zoo.rana_sierrae_cnn import RanaSierraeCNN

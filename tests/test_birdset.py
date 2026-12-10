@@ -13,6 +13,7 @@ try:
     import torch
     import torchaudio
     import opensoundscape
+
     HAS_BIRDSET_DEPS = True
 except ImportError:
     HAS_BIRDSET_DEPS = False
@@ -46,43 +47,47 @@ def sample_audio_path():
 @pytest.mark.skipif(SKIP_BIRDSET, reason="BirdSet dependencies not available")
 class TestBirdSetIntegration:
     """Integration tests for BirdSet models."""
-    
+
     @pytest.mark.slow
-    def test_birdset_convnext_predict_with_real_audio(self, sample_audio_path, temp_cache_dir):
+    def test_birdset_convnext_predict_with_real_audio(
+        self, sample_audio_path, temp_cache_dir
+    ):
         """Test BirdSet ConvNeXT prediction with real audio file."""
         from bioacoustics_model_zoo import BirdSetConvNeXT
-        
+
         try:
             model = BirdSetConvNeXT(cache_dir=temp_cache_dir)
-            
+
             # Test prediction
             predictions = model.predict([sample_audio_path])
-            
+
             # Verify predictions format
             assert isinstance(predictions, pd.DataFrame)
             assert len(predictions) > 0
             assert len(predictions.columns) > 0
-            
+
         except Exception as e:
             # If model fails to download or load, skip test
             pytest.skip(f"BirdSet ConvNeXT integration test failed: {e}")
-    
+
     @pytest.mark.slow
-    def test_birdset_efficientnetb1_predict_with_real_audio(self, sample_audio_path, temp_cache_dir):
+    def test_birdset_efficientnetb1_predict_with_real_audio(
+        self, sample_audio_path, temp_cache_dir
+    ):
         """Test BirdSet EfficientNetB1 prediction with real audio file."""
         from bioacoustics_model_zoo import BirdSetEfficientNetB1
-        
+
         try:
             model = BirdSetEfficientNetB1(cache_dir=temp_cache_dir)
-            
+
             # Test prediction
             predictions = model.predict([sample_audio_path])
-            
+
             # Verify predictions format
             assert isinstance(predictions, pd.DataFrame)
             assert len(predictions) > 0
             assert len(predictions.columns) > 0
-            
+
         except Exception as e:
             # If model fails to download or load, skip test
             pytest.skip(f"BirdSet EfficientNetB1 integration test failed: {e}")
@@ -92,11 +97,11 @@ class TestBirdSetIntegration:
 def test_birdset_missing_dependencies():
     """Test that BirdSet models raise appropriate error when dependencies are missing."""
     from bioacoustics_model_zoo import BirdSetConvNeXT, BirdSetEfficientNetB1
-    
+
     with pytest.raises(ImportError) as exc_info:
         BirdSetConvNeXT()
-    assert "required" in str(exc_info.value).lower()
-    
+    assert "requires" in str(exc_info.value).lower()
+
     with pytest.raises(ImportError) as exc_info:
         BirdSetEfficientNetB1()
-    assert "required" in str(exc_info.value).lower()
+    assert "requires" in str(exc_info.value).lower()

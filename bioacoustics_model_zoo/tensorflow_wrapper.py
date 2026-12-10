@@ -3,22 +3,38 @@
 subclassed by BirdNET and Perch
 """
 
-import pandas as pd
 import torch
 
 import opensoundscape
 from opensoundscape.ml.cnn import CNN
 from opensoundscape.ml.shallow_classifier import MLPClassifier
+from opensoundscape.preprocess.preprocessors import AudioAugmentationPreprocessor
+
+
+def _mlp_hidden_layer_sizes(state_dict):
+    """recover MLPClassifier hidden_layer_sizes from its state dict
+
+    MLPClassifier names its hidden layers hidden_layers.layer_0, layer_1, ...;
+    each Linear weight has shape (out_features, in_features)
+    """
+    sizes = []
+    i = 0
+    while f"hidden_layers.layer_{i}.weight" in state_dict:
+        sizes.append(state_dict[f"hidden_layers.layer_{i}.weight"].shape[0])
+        i += 1
+    return tuple(sizes)
 
 
 class TensorFlowModelWithPytorchClassifier(CNN):
-    def __init__(self, embedding_size, classes, sample_duration):
+    def __init__(self, embedding_size, classes, sample_duration, sample_rate):
         """base class for TensorFlow models with trainable pytorch classifier head
 
         Args:
             embedding_size: int, size of the 1D feature vector output by the TensorFlow model
             classes: list of str, class names for the classifier
             sample_duration: float, duration of audio samples in seconds
+            sample_rate: int, target audio sample rate in Hz (resamples audio if not already at this sample rate)
+                - use None to skip resampling
         """
         # initialize a CNN where self.network is a pytorch classification head
         self.embedding_size = embedding_size
@@ -34,8 +50,14 @@ class TensorFlowModelWithPytorchClassifier(CNN):
         clf = MLPClassifier(
             input_size=embedding_size, output_size=len(self._custom_classes)
         )
+        # initialize class with a preprocessor that loads audio clips,
+        # resamples to correct sample rate, and extends short clips to correct sample duration
         super().__init__(
-            architecture=clf, classes=classes, sample_duration=sample_duration
+            architecture=clf,
+            classes=classes,
+            sample_duration=sample_duration,
+            sample_rate=sample_rate,
+            preprocessor_cls=AudioAugmentationPreprocessor,
         )
 
         self.tf_model = None  # set by subclass, holds the TensorFlow model
@@ -59,13 +81,22 @@ class TensorFlowModelWithPytorchClassifier(CNN):
     def classifier(self):
         return self.network
 
-    def change_classes(self, new_classes, hidden_layer_sizes=()):
+    # setter
+    @classifier.setter
+    def classifier(self, new_classifier):
+        self.network = new_classifier
+        if hasattr(new_classifier, "classes"):
+            self._custom_classes = new_classifier.classes
+        self.use_custom_classifier = True
+        self._init_torch_metrics()
+
+    def change_classes(self, classes, hidden_layer_sizes=()):
         """alias for initialize_custom_classifier"""
         self.initialize_custom_classifier(
-            new_classes=new_classes, hidden_layer_sizes=hidden_layer_sizes
+            classes=classes, hidden_layer_sizes=hidden_layer_sizes
         )
 
-    def initialize_custom_classifier(self, new_classes, hidden_layer_sizes=()):
+    def initialize_custom_classifier(self, classes, hidden_layer_sizes=()):
         """initialize a custom classifier to replace the BirdNET classifier head
 
         The classifier is a multi-layer perceptron with ReLU activations and a final
@@ -91,11 +122,12 @@ class TensorFlowModelWithPytorchClassifier(CNN):
             runs self.change_classes(classes) if classes is not None, resulting in
                 self.classes = classes
         """
-        self._custom_classes = new_classes
+        self._custom_classes = classes
         self.network = MLPClassifier(
             input_size=self.embedding_size,
-            output_size=len(new_classes),
+            output_size=len(classes),
             hidden_layer_sizes=hidden_layer_sizes,
+            classes=classes,
         )
         self.use_custom_classifier = True
         self._init_torch_metrics()
@@ -105,49 +137,29 @@ class TensorFlowModelWithPytorchClassifier(CNN):
         """alias for self.network"""
         return self.network
 
-    def _batch_forward(self, batch_data):
-        """This method should return the tensorflow model output  logits if
-        self.use_custom_classifier is False, otherwise it should use the custom
-        classifier (self.network) to generate logits on the embeddings from the
-        tensorflow model.
+    @property
+    def class_outputs_key(self):
+        """returns the key in the output dictionary that corresponds to the class outputs
 
-        It must return (embeddings, logits) on a single batch of samples
+        returns 'custom_classifier' if self.use_custom_classifier=True, else returns -1
+        """
+        if self.use_custom_classifier:
+            return "custom_classifier"
+        else:
+            return self._class_outputs_key
+
+    @class_outputs_key.setter
+    def class_outputs_key(self, new_key):
+        """set the key in the output dictionary that corresponds to the class outputs of the original TF model"""
+        self._class_outputs_key = new_key
+
+    def batch_forward(self, batch_data, targets, avgpool=False):
+        """This method should return a dictionary of outputs for each key specified in targets
+
+        the key -1 should return the final model outputs (eg clas logits)
         """
         raise NotImplementedError("This method should be implemented in subclasses")
 
-    def __call__(self, dataloader):
-        """This method should call _batch_forward() for each batch in the dataloader
-
-        Return values might depend on the model or be configurable through arguments
-        """
-        raise NotImplementedError("This method should be implemented in subclasses")
-
-    def embed(self, samples):
-        """This method should call __call__() on the output of self.predict_dataloader(samples)
-
-        Return values might depend on the model or be configurable through arguments
-        """
-        raise NotImplementedError("This method should be implemented in subclasses")
-
-    # def training_step(self, samples, batch_idx):
-    #     """a standard Lightning method used within the training loop, acting on each batch
-
-    #     returns loss
-
-    #     Effects:
-    #         logs metrics and loss to the current logger
-    #     """
-    #     batch_data, batch_labels = samples
-    #     # first run the preprocessed samples through the tensorflow feature extractor
-    #     # discard the logits produced by the tensorflow classifier, just keep embeddings
-    #     self.use_custom_classifier = False
-    #     embeddings, _ = self._batch_forward(batch_data)
-    #     # switch from Tensorflow classifier head to custom classifier (self.network)
-    #     self.use_custom_classifier = True
-    #     # then run the embeddings through the trainable classifier with a typical "train" step
-    #     return super().training_step(
-    #         (torch.tensor(embeddings), torch.tensor(batch_labels)), batch_idx
-    #     )
     def train(
         self,
         train_df,
@@ -194,7 +206,7 @@ class TensorFlowModelWithPytorchClassifier(CNN):
         Example:
         ```
         import bioacoustics_model_zoo as bmz
-        model = bmz.BirdNET()
+        model = bmz.BirdNET_V2()
         model.initialize_custom_classifier(hidden_layer_sizes=(256,), classes=["A", "B", "C"])
         model.train(train_df, validation_df)
         model.predict(validation_df)
@@ -252,10 +264,10 @@ class TensorFlowModelWithPytorchClassifier(CNN):
 
         Sets self.use_custom_classifier to True, since loading from a file
         is only necessary if the user has trained a custom classifier
-        (otherwise simply use BirdNET() to create a new model)
+        (otherwise simply use BirdNET_V2() to create a new model)
 
         Args:
-            path: path to model saved using BirdNET.save()
+            path: path to model saved using BirdNET_V2.save()
             kwargs are passed to self.__init__()
 
         Returns:
@@ -263,7 +275,7 @@ class TensorFlowModelWithPytorchClassifier(CNN):
         """
         import warnings
 
-        model_dict = torch.load(path)
+        model_dict = torch.load(path, weights_only=False)
 
         opso_version = (
             model_dict.pop("opensoundscape_version")
@@ -279,12 +291,12 @@ class TensorFlowModelWithPytorchClassifier(CNN):
 
         if isinstance(model_dict, dict):
             # load up the weights and instantiate from dictionary keys
-            # includes preprocessing parameters and settings
-            # assumes that model_dict["architecture"] is a tuple of args for __init__
-            # of the MLPClassifier class (which will be true if model was saved with BirdNET.save()
-            # and MLPClassifier was used to create the model.network)
+            # model.save() enforces that .network is an MLPClassifier. The saved
+            # "architecture" entry is not informative (opensoundscape stores the
+            # network's constructor_name, or "unknown"), so recover the hidden
+            # layer sizes from the shapes of the saved hidden layer weights
             model = cls(**kwargs)
-            hidden_layer_sizes = model_dict["architecture"][2]
+            hidden_layer_sizes = _mlp_hidden_layer_sizes(model_dict["weights"])
             model.initialize_custom_classifier(
                 hidden_layer_sizes=hidden_layer_sizes, classes=model_dict["classes"]
             )
@@ -301,3 +313,21 @@ class TensorFlowModelWithPytorchClassifier(CNN):
 
         model.use_custom_classifier = True
         return model
+
+    def save_classifier(self, path):
+        """save self.network (the custom classifier head) to path
+
+        can be reloaded with self.load_classifier(path)"""
+        assert isinstance(
+            self.network, MLPClassifier
+        ), "model.save_classifier() only supports saving .network if it is an instance of the MLPClassifier class"
+        self.network.save(path)
+
+    def load_classifier(self, path):
+        """load a custom classifier head from path and assign it to self.network
+
+        can be used to load a classifier head saved with self.save_classifier(path)"""
+        clf = MLPClassifier.load(path)
+        # .classifier assignment here uses the @property.setter for self.classifier property,
+        # which sets self.network and updates self._custom_classes and self.use_custom_classifier
+        self.classifier = clf

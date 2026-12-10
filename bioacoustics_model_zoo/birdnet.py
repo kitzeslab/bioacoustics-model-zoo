@@ -1,38 +1,248 @@
 from pathlib import Path
+import warnings
 
 import pandas as pd
 import numpy as np
 import torch
 
-import opensoundscape
-from opensoundscape.preprocess.preprocessors import AudioAugmentationPreprocessor
-from opensoundscape.ml.dataloaders import SafeAudioDataloader
-from tqdm.autonotebook import tqdm
-from opensoundscape.ml.cnn import CNN
-from opensoundscape import Audio, Action
+from opensoundscape.preprocess.preprocessors import (
+    AudioPreprocessor,
+)
+from opensoundscape.preprocess.actions import AudioClipLoader, register_action_cls
+from opensoundscape.ml.cnn import SpectrogramClassifier
 
 from bioacoustics_model_zoo.utils import (
     AudioSampleArrayDataloader,
-    download_file,
-    download_cached_file,
+    collate_to_torch_tensor,
     register_bmz_model,
 )
 from bioacoustics_model_zoo.tensorflow_wrapper import (
     TensorFlowModelWithPytorchClassifier,
 )
 
+BIRDNET_HF_HANDLES = {
+    "2.4": {
+        "repo_id": "sammlapp/BirdNET_v2.4",
+        "tflite_FP16_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP16.tflite",
+        "tflite_FP32_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite",
+        "tflite_FP32_metamodel": "V2.4/geomodel_v2.4_2024_model-fp32.tflite",
+        "labels": "V2.4/BirdNET_GLOBAL_6K_V2.4_Labels.txt",
+        "tf_model": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model",
+    },
+    "3.0": {
+        "repo_id": "sammlapp/BirdNET-v3.0",
+        "pt_checkpoint": "BirdNET+_V3.0_Global_12K_FP32.pt",
+        "onnx_checkpoint": "BirdNET+_V3.0_Global_12K_FP16_pruned.onnx",
+        "labels": "BirdNET+_V3.0_Global_12K_Labels.csv",
+        "taxonomy": "BirdNET+_Taxonomy_v0.5-Nov2026.zip",
+    },
+}
+
+
+def resample_like_birdnet(samples, sample_rate, target_sample_rate, full_clip_samples):
+    """Resample one clip as the upstream `birdnet` package does (birdnet 1.6)
+
+    `birdnet` resamples each segment separately with scipy.signal.resample (FFT).
+    A full segment is resampled to exactly round(duration * target_sample_rate)
+    samples; a shorter, final segment to round(len / sample_rate * target_sample_rate).
+
+    Args:
+        samples: 1-d array of one clip at `sample_rate`
+        sample_rate: sample rate of `samples`
+        target_sample_rate: sample rate to resample to
+        full_clip_samples: (n_at_sample_rate, n_at_target_rate) for a full-length
+            clip, or None if the clip length is not fixed
+
+    Returns:
+        float32 array at `target_sample_rate`
+    """
+    from scipy.signal import resample
+
+    samples = np.asarray(samples, dtype=np.float32)
+    if sample_rate == target_sample_rate or len(samples) == 0:
+        return samples
+    if full_clip_samples is not None and len(samples) == full_clip_samples[0]:
+        n_out = full_clip_samples[1]
+    else:
+        n_out = round(len(samples) / sample_rate * target_sample_rate)
+    return resample(samples, n_out).astype(np.float32)
+
+
+@register_action_cls
+class BirdNETClipLoader(AudioClipLoader):
+    """AudioClipLoader that can also resample clips like the upstream `birdnet` package
+
+    With params["resample_type"] == "scipy", loads each clip at the file's own sample
+    rate, then resamples it with `resample_like_birdnet`. Any other resample_type
+    behaves exactly like opensoundscape's AudioClipLoader.
+    """
+
+    def __call__(self, sample, **kwargs):
+        params = dict(self.params, **kwargs)
+        if params.get("resample_type") != "scipy":
+            return super().__call__(sample, **kwargs)
+
+        params["resample_type"] = "soxr_hq"  # unused: no resampling while loading
+        offset = 0 if sample.start_time is None else sample.start_time
+        audio = self.action_fn(
+            sample.data,
+            offset=offset,
+            duration=sample.duration,
+            sample_rate=None,
+            **params,
+        )
+        target_sr = sample.sample_rate
+        if target_sr is None or target_sr == audio.sample_rate:
+            sample.data = audio
+            return
+        full = None
+        if sample.duration is not None:
+            full = (
+                round(sample.duration * audio.sample_rate),
+                round(sample.duration * target_sr),
+            )
+        samples = resample_like_birdnet(
+            audio.samples, audio.sample_rate, target_sr, full
+        )
+        sample.data = audio._spawn(
+            samples=samples, sample_rate=target_sr, resample_type="scipy"
+        )
+
+
+def _use_birdnet_clip_loader(model, resample_type):
+    """Swap the model's audio loader for BirdNETClipLoader with the given resample_type"""
+    loader = BirdNETClipLoader(resample_type=resample_type)
+    loader.params = model.preprocessor.pipeline["load_audio"].params.copy()
+    loader.params["resample_type"] = resample_type
+    model.preprocessor.pipeline["load_audio"] = loader
+
 
 @register_bmz_model
-class BirdNET(TensorFlowModelWithPytorchClassifier):
+class BirdNET_V3(SpectrogramClassifier):
+    """BirdNET V3 model in PyTorch
+
+    The BirdNET model is developed by the K. Lisa Yang Center for Conservation
+    Bioacoustics at the Cornell Lab of Ornithology in collaboration with
+    Chemnitz University of Technology. Go to https://birdnet.cornell.edu to
+    learn more about the project.
+
+    The model is published under the Apache 2.0 license with an acceptable use
+    policy:
+    https://github.com/birdnet-team/model-converter/blob/main/ACCEPTABLE_USE.md
+
+    The model was developed by Mario Lasseck, Maximilian Eibl, Holger Klinck,
+    and Stefan Kahl and is published on
+    [Zenodo](https://zenodo.org/records/24362980). This implementation downloads
+    the pytorch checkpoint from HugingFace Hub (sammlapp/BirdNET-v3.0). Onnx and
+    tflite model formats are also provided on the Zenodo repository.
+
+    The model is available via the BirdNET-Analyze package and application
+    ([repo](https://github.com/birdnet-team/BirdNET-Analyzer)). Implementation in the
+    Bioacoustic Model Zoo is intended to provide a unified API across bioacoustic
+    models, with support for inference, embedding, and GPU acceleration.
+
+    Args:
+        version: version of the BirdNET model to use [default: "3.0"]
+        - currently, only version "3.0" is supported; see also BirdNET_V2
+        class_names: which column of the class labels to use as class names [default: "scientific_name"]
+            - options: 'scientific_name', 'common_name', 'inat_id', 'ebird_code',
+                'common_name_en', and more: see `self.class_df.columns` for full list
+        resample_type: how audio not at the model's 32 kHz is resampled [default: "soxr_hq"]
+            - "soxr_hq" (default), or any other librosa `res_type`: each clip is
+              resampled with librosa, as in other OpenSoundscape-based models. soxr_hq
+              is a high-quality band-limited resampler.
+            - "scipy": each 3 s clip is resampled with `scipy.signal.resample` (an FFT
+              resample), exactly as the upstream `birdnet` package and BirdNET-Analyzer
+              3.x analysis do. Use this to reproduce their scores.
+            On resampled audio the two give different scores. On 21 Xeno-canto
+            recordings, sigmoid scores differed by up to 0.35 at 16 kHz (also
+            for scores > 0.5), 0.17 at 22.05 kHz and 0.06 at 44.1 and 48 kHz;
+            at 16 kHz one score crossed 0.5 (0.59 vs 0.23). The
+            FFT resample treats each 3 s clip as periodic, which distorts the clip
+            edges; soxr_hq is closer to a high-quality resample of the whole file.
+            Audio already at 32 kHz is never resampled, so both give the same result.
+            Tracked upstream in https://github.com/birdnet-team/BirdNET-Analyzer/issues/1116
+            To change it later, set
+            `model.preprocessor.pipeline["load_audio"].params["resample_type"]`.
+
+    Methods:
+        predict: generate per-class confidence scores for 3 second audio clips
+        embed: generate a 1280-dim embedding feature for each 3 second audio clip
+        (and others; see opensoundscape.SpectrogramClassifier documentation)
+    """
+
+    def __init__(
+        self, version="3.0", class_names="scientific_name", resample_type="soxr_hq"
+    ):
+        # download model checkpoint and class labels from Hugging Face Hub
+        import huggingface_hub
+
+        weights_path = huggingface_hub.hf_hub_download(
+            "sammlapp/BirdNET-v3.0",
+            "BirdNET+_V3.0_Global_12K_FP32.pt",
+        )
+        classes_path = huggingface_hub.hf_hub_download(
+            "sammlapp/BirdNET-v3.0",
+            "BirdNET+_V3.0_Global_12K_Labels.csv",
+        )
+        arch = torch.jit.load(weights_path, map_location="cpu")
+        classes = pd.read_csv(classes_path)
+        if class_names not in classes.columns:
+            raise ValueError(
+                f"class_names must be one of {list(classes.columns)}, got {class_names}"
+            )
+        super().__init__(
+            architecture=arch,
+            classes=classes[class_names].values,
+            sample_duration=3,
+            sample_rate=32000,
+            preprocessor_cls=AudioPreprocessor,
+        )
+        self.class_df = classes
+        self.class_outputs_key = "logits"
+        _use_birdnet_clip_loader(self, resample_type)
+
+    def _check_or_get_default_embedding_layer(self, target):
+        return "embeddings"
+
+    def generate_cams(self, *args, **kwargs):
+        raise NotImplementedError(
+            "CAM generation is not implemented for BirdNET V3, as the model is compiled to TorchScript"
+        )
+
+    def batch_forward(self, batch_samples, targets=("logits",), avgpool=True):
+        """
+        Forward pass for a batch of data
+
+        Args:
+            batch_samples: a batch of samples from a dataloader
+            targets: tuple of returned items, any of: 'logits', 'embeddings'
+            avgpool: Not implemented (BirdNET V3 returns global pooled embedding features)
+        Returns:
+            dictionary with key for each output request in `targets`
+        """
+        if not avgpool == True:
+            raise NotImplementedError("Only avgpool=True is supported by BirdNET V3")
+        batch_data, _ = collate_to_torch_tensor(batch_samples)
+        logits, embeddings = self.network(batch_data.to(self.device))
+        returns = {
+            "logits": logits.detach().cpu(),
+            "embeddings": embeddings.detach().cpu(),
+        }
+        return {k: v for k, v in returns.items() if k in targets}
+
+
+@register_bmz_model
+class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
     def __init__(
         self,
-        checkpoint_url="https://github.com/kahst/BirdNET-Analyzer/blob/v1.3.1/checkpoints/V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP16.tflite",
-        label_url="https://github.com/kahst/BirdNET-Analyzer/blob/v1.3.1/labels/V2.4/BirdNET_GLOBAL_6K_V2.4_Labels_af.txt",
-        num_tflite_threads=1,
-        cache_dir=None,
         version="2.4",
+        tflite_path=None,
+        label_path=None,
+        num_tflite_threads=1,
+        resample_type="soxr_hq",
     ):
-        """load BirdNET global bird classification CNN from .tflite file on GitHub
+        """load BirdNET global bird classification CNN
 
         [BirdNET](https://github.com/kahst/BirdNET-Analyzer) is shared under the CC A-NC-SA 4.0.
         Suggested Citation:
@@ -49,48 +259,66 @@ class BirdNET(TensorFlowModelWithPytorchClassifier):
         BirdNET Analyzer provides good api: https://github.com/kahst/BirdNET-Analyzer/blob/main/model.py
         This wrapper may be useful for those already using OpenSoundscape and looking for a consistent API
 
-        Dependencies:
+        Dependencies: ai-edge-litert or tensorflow (for tflite interpreter)
 
-        Tensorflow can be finicky about compatible versions of packages. This combination of packages works:
-        ```
-        tensorflow==2.14.0
-        tensorflow-estimator==2.14.0
-        tensorflow-hub==0.14.0
-        tensorflow-io-gcs-filesystem==0.34.0
-        tensorflow-macos==2.14.0
-        ```
+        Tensorflow can be finicky about compatible versions of packages. Contact a developer if you have trouble installing or running BirdNET.
 
         Args:
-            checkpoint_url: url to .tflite checkpoint on GitHub, or a local path to the .tflite file
-            label_url: url to .txt file with class labels, or a local path to the .txt file
-            num_tflite_threads: number of threads for TFLite interpreter
-            cache_dir: directory to cache downloaded files (uses default cache if None)
             version: only '2.4' is currently supported for automatic download. However,
                 if you are specifying checkpoint downloads or local paths for version other than
                 2.4, pass the BirdNet model version to correctly set the model.version attribute
-                (used for model caching).
+            tflite_path: default None downloads the BirdNET FP32 model from HuggingFace,
+                the checkpoint that the upstream `birdnet` package and BirdNET-Analyzer use.
+                Can also be a local path to a .tflite file, e.g. the FP16 model:
+                `huggingface_hub.hf_hub_download(BIRDNET_HF_HANDLES["2.4"]["repo_id"],
+                BIRDNET_HF_HANDLES["2.4"]["tflite_FP16_checkpoint"])`.
+                FP16 scores differ from FP32 by up to about 1 logit.
+            label_path: default None downloads the BirdNET labels.txt from HuggingFace.
+                Can also be a local path to a .txt file
+            num_tflite_threads: number of threads for TFLite interpreter
+            resample_type: how audio not at the model's 48 kHz is resampled [default: "soxr_hq"]
+                - "soxr_hq" (default), or any other librosa `res_type`: each clip is
+                  resampled with librosa, as in other OpenSoundscape-based models. soxr_hq
+                  is a high-quality band-limited resampler.
+                - "scipy": each 3 s clip is resampled with `scipy.signal.resample` (an FFT
+                  resample), exactly as the upstream `birdnet` package and BirdNET-Analyzer
+                  3.x analysis do as of Dec 9 2026. Use this to reproduce identical scores.
+                On resampled audio the two give different scores. On 21 Xeno-canto
+                recordings, logits differed by up to 3.1 at 16 kHz (0.7 for
+                logits > 0), 4.9 at 22.05 kHz (1.4 for logits > 0) and 0.8 at
+                44.1 kHz, and the top class changed on up to half of the 3 s
+                clips of a 16 kHz recording. The
+                FFT resample treats each 3 s clip as periodic, which distorts the clip
+                edges; soxr_hq is closer to a high-quality resample of the whole file.
+                Audio already at 48 kHz is never resampled, so both give the same result.
+                Tracked upstream in https://github.com/birdnet-team/BirdNET-Analyzer/issues/1116
+                To change it later, set
+                `model.preprocessor.pipeline["load_audio"].params["resample_type"]`.
+
+        Note: Caching is managed by huggingface_hub
 
         Returns:
             model object with methods for generating predictions and embeddings
 
         Methods:
             predict: get per-audio-clip per-class scores in dataframe format; includes WandB logging
-                (inherited from BaseClassifier)
+                (inherited from opensoundscape.SpectrogramClassifier)
             embed: make embeddings for audio data (feature vectors from penultimate layer)
 
         Example:
         ```
         import bioacoustics_model_zoo as bmz
-        m=bmz.BirdNET()
+        m=bmz.BirdNET_V2()
         m.predict(['test.wav'],batch_size=64) # returns dataframe of per-class scores
         m.embed(['test.wav']) # returns dataframe of embeddings
         ```
         """
         self.version = str(version)
 
-        # only require tensorflow if/when this class is used
+        # only require dependencies if/when this class is used
         try:
             import ai_edge_litert.interpreter as tflite
+            import huggingface_hub
 
             resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
         except ModuleNotFoundError as exc:
@@ -100,23 +328,27 @@ class BirdNET(TensorFlowModelWithPytorchClassifier):
                 resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
             except ModuleNotFoundError as exc:
                 raise ModuleNotFoundError(
-                    "BirdNet requires tensorflow package to be installed. "
-                    "Install in your python environment with `pip install tensorflow`"
+                    "BirdNET_V2 requires the 'ai_edge_litert' package (or tensorflow), which is "
+                    "missing from the environment. Install with: pip install ai-edge-litert"
                 ) from exc
 
-        # load class list:
-        if label_url.startswith("http"):
-            label_path = download_cached_file(
-                label_url,
-                filename=None,
-                model_name="birdnet",
-                model_version=self.version,
-                cache_dir=cache_dir,
+        # load class list and model from HuggingFace if not provided as local paths
+        if label_path is None:
+            label_path = huggingface_hub.hf_hub_download(
+                repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
+                filename=BIRDNET_HF_HANDLES[self.version]["labels"],
+            )
+        else:  # assert local path exists
+            label_path = Path(label_path).resolve()
+            assert label_path.exists(), f"Label path {label_path} does not exist"
+        if tflite_path is None:
+            tflite_path = huggingface_hub.hf_hub_download(
+                repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
+                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP32_checkpoint"],
             )
         else:
-            label_path = label_url
-        label_path = Path(label_path).resolve()  # get absolute path
-        assert label_path.exists(), f"Label path {label_path} does not exist"
+            tflite_path = Path(tflite_path).resolve()
+            assert tflite_path.exists(), f"Model path {tflite_path} does not exist"
 
         # labels.txt is a single column of class names without a header
         classes = pd.read_csv(label_path, header=None)[0].values
@@ -127,51 +359,38 @@ class BirdNET(TensorFlowModelWithPytorchClassifier):
         # clf is assigned to .network and is the only part that is trained with .train(),
         # the birdnet feature extractor (self.tf_model) is frozen
         # note that this clf will have random weights
-        super().__init__(embedding_size=1024, classes=classes, sample_duration=3)
-
-        # download model if URL, otherwise find it at local path:
-        if checkpoint_url.startswith("http"):
-            print("downloading model from URL...")
-            model_path = download_cached_file(
-                checkpoint_url,
-                filename=None,
-                model_name="birdnet",
-                model_version=self.version,
-                cache_dir=cache_dir,
-            )
-        else:
-            model_path = checkpoint_url
-
-        model_path = str(Path(model_path).resolve())  # get absolute path as string
-        assert Path(model_path).exists(), f"Model path {model_path} does not exist"
+        self.embedding_size = 1024
+        sample_duration = 3  # fixed input size 3 seconds for birdnet
+        super().__init__(
+            embedding_size=self.embedding_size,
+            classes=classes,
+            sample_duration=sample_duration,
+            sample_rate=48000,
+        )
+        _use_birdnet_clip_loader(self, resample_type)
 
         self.tf_model = tflite.Interpreter(
-            model_path=model_path,
+            model_path=tflite_path,
             num_threads=num_tflite_threads,
             experimental_op_resolver_type=resolver,
         )
         self.tf_model.allocate_tensors()
 
-        # initialize preprocessor and choose dataloader class
-        self.preprocessor = AudioAugmentationPreprocessor(
-            sample_duration=3, sample_rate=48000
-        )
-        # extend short samples to 3s by padding end with zeros (silence)
-        self.preprocessor.insert_action(
-            action_index="extend",
-            action=Action(Audio.extend_to, is_augmentation=False, duration=3),
-        )
         self.inference_dataloader_cls = AudioSampleArrayDataloader
         self.train_dataloader_cls = AudioSampleArrayDataloader
 
-    def _batch_forward(self, batch_data):
+    def batch_forward(self, batch_samples, targets=(-1,), avgpool=True):
         """run forward pass on a batch of data
 
         Args:
-            batch_data: np.array of shape [batch, ...]
+            batch_samples: list of AudioSample objects
+            targets: tuple of str, which outputs to return:
+                - use -1 to get logits from BirdNET final layer
+                - use "custom_classifier" to get logits from custom classifier head (self.network)
+            avgpool: not implemented (BirdNET embeddings are already pooled)
 
-        Returns: (embeddings, logits)
-            Note: the classification head used depends on `self.use_custom_classifier`:
+        Returns: dictionary of outputs for each key in targets
+            Note: the classification logits (-1 key) depend on `self.use_custom_classifier`:
             - if False, the final layer of the BirdNET model is used
             - if True, the custom classifier (self.network) is used
         """
@@ -182,160 +401,79 @@ class BirdNET(TensorFlowModelWithPytorchClassifier):
         # choose which layer should be used for embeddings
         embedding_idx = output_details["index"] - 1
 
+        # collate AudioSamples to np array of shape [batch, length of audio signal]
+        batch_data = np.array([s.data.samples for s in batch_samples], dtype=np.float32)
+
         # we need to reshape the format of expected input tensor for TF model to include batch dimension
         self.tf_model.resize_tensor_input(
             input_layer_idx, [len(batch_data), *batch_data[0].shape]
         )
-        self.tf_model.allocate_tensors()  # memory allocation?
+        self.tf_model.allocate_tensors()  # memory allocation
         # send data to model
         self.tf_model.set_tensor(input_details["index"], np.float32(batch_data))
         self.tf_model.invoke()  # forward pass
 
+        outs = {}
+
         batch_embeddings = self.tf_model.get_tensor(embedding_idx)
-        if self.use_custom_classifier:
+        if "embedding" in targets:
+            outs["embedding"] = batch_embeddings
+        if (
+            self._class_outputs_key in targets
+        ):  # add class logit score predictions (-1 key by default)
+            outs[self._class_outputs_key] = self.tf_model.get_tensor(
+                output_details["index"]
+            )
+        if "custom_classifier" in targets:
             # run self.network on the features from birdnet to predict using self.network
             tensors = torch.tensor(batch_embeddings).to(self.device)
             self.network.to(self.device)
-            batch_logits = self.network(tensors).detach().cpu().numpy()
-        else:
-            batch_logits = self.tf_model.get_tensor(output_details["index"])
+            outs["custom_classifier"] = self.network(tensors).detach().cpu().numpy()
 
-        return batch_embeddings, batch_logits
+        return outs
 
-    def __call__(
-        self,
-        dataloader,
-        return_embeddings=False,
-        return_logits=True,
-        wandb_session=None,
-        progress_bar=True,
-    ):
-        """forward pass
+    def _check_or_get_default_embedding_layer(self, target_layer=None):
+        return "embedding"
 
-        Args:
-            dataloader: dataloader object created with self.predict_dataloader(samples)
-            return_embeddings, return_logits: bool, which outputs to return
-                (cannot both be False; if both true, returns (logits, embeddings))
-                [default: return_logits=True, return_embeddings=False]
-            wandb_session: wandb.Session object, if provided, logs progress to wandb
-            progress_bar: bool, if True, shows a progress bar with tqdm
 
-        Returns: depends on return_embeddings and return_logits
-            - if both True, returns (logits, embeddings)
-            - if only return_logits, returns logits
-            - if only return_embeddings, returns embeddings
+class BirdNET(BirdNET_V2):
+    """Deprecated alias for BirdNET_V2; will be removed in the next release.
 
-            The classification head used depends on `self.use_custom_classifier`:
-            - if False, the final layer of the BirdNET model is used
-            - if True, the custom classifier (self.network) is used
-        """
-        if not return_logits and not return_embeddings:
-            raise ValueError("Both return_logits and return_embeddings cannot be False")
+    Use `BirdNET_V2` (BirdNET 2.4, TFLite) or `BirdNET_V3` (BirdNET+ 3.0, PyTorch).
 
-        # iterate batches, running inference on each
-        logits = []
-        embeddings = []
-        for batch_data, _ in tqdm(dataloader, disable=not progress_bar):
-            batch_embeddings, batch_logits = self._batch_forward(batch_data)
-            if return_logits:
-                logits.extend(batch_logits)
-            if return_embeddings:
-                embeddings.extend(batch_embeddings)
+    Kept as a subclass, not registered with `list_models()`, so that models saved
+    as `BirdNET` with `.save()` can still be loaded.
+    """
 
-            if wandb_session is not None:
-                wandb_session.log(
-                    {
-                        "progress": len(logits) / len(dataloader.dataset),
-                        "completed_batches": len(logits),
-                        "total_batches": len(dataloader.dataset),
-                    }
-                )
-        logits = np.array(logits)
-        embeddings = np.array(embeddings)
-
-        if return_logits and return_embeddings:
-            return logits, embeddings
-        elif return_logits:
-            return logits
-        elif return_embeddings:
-            return embeddings
-
-    def embed(
-        self,
-        samples,
-        progress_bar=True,
-        return_preds=False,
-        return_dfs=True,
-        **kwargs,
-    ):
-        """
-        Generate embeddings for audio files/clips
-
-        wraps self.__call__ by generating a dataloader and handling output preferences
-
-        Args:
-            samples: same as CNN.predict(): list of file paths, OR pd.DataFrame with index
-                containing audio file paths, OR a pd.DataFrame with multi-index (file, start_time,
-                end_time)
-            progress_bar: bool, if True, shows a progress bar with tqdm [default: True]
-            return_preds: bool, if True, returns two outputs (embeddings, logits)
-            return_dfs: bool, if True, returns embeddings as pd.DataFrame with multi-index like
-                .predict(). if False, returns np.array of embeddings [default: True].
-            kwargs are passed to self.predict_dataloader()
-
-        Returns: (embeddings, preds) if return_preds=True or embeddings if return_preds=False
-            types are pd.DataFrame if return_dfs=True, or np.array if return_dfs=False
-            - preds are always logit scores with no activation layer applied
-            - embeddings are the feature vectors from the penultimate layer of the network
-        """
-        # create dataloader to generate batches of AudioSamples
-        dataloader = self.predict_dataloader(samples, **kwargs)
-
-        # run inference, returns (scores, embeddings)
-        # or just (embeddings) if return_preds=False
-        returns = self(
-            dataloader=dataloader,
-            progress_bar=progress_bar,
-            return_embeddings=True,
-            return_logits=return_preds,
+    def __init__(self, *args, **kwargs):
+        warnings.warn(
+            "bioacoustics_model_zoo.BirdNET is deprecated and will be removed in the "
+            "next release. Use BirdNET_V2 for the same model (BirdNET 2.4), or "
+            "BirdNET_V3 for the newer BirdNET+ 3.0 model.",
+            FutureWarning,
+            stacklevel=2,
         )
-        # we got one output (embeddings) if return_preds is False or two outputs (logits, embeddings)
-        # if return_preds is True
-        if return_preds:
-            preds, embeddings = returns
-        else:
-            embeddings = returns
-
-        if return_dfs:
-            # put embeddings in DataFrame with multi-index like .predict()
-            embeddings = pd.DataFrame(
-                data=embeddings, index=dataloader.dataset.dataset.label_df.index
-            )
-
-        if return_preds:
-            if return_dfs:
-                # put predictions in a DataFrame with same index as embeddings
-                preds = pd.DataFrame(
-                    data=preds, index=dataloader.dataset.dataset.label_df.index
-                )
-            return embeddings, preds
-        else:
-            return embeddings
+        super().__init__(*args, **kwargs)
 
 
 @register_bmz_model
 class BirdNETOccurrenceModel:
     """Predict probability of bird species at week, lat, lon
 
+    This class implements the BirdNET 2.4 meta-model. The newer BirdNET+ Geomodel
+    (v4.0, 17,612 species) is implemented separately as `BirdNETGeomodel`.
+
     based on eBird checklist data
 
-    adapted from BirdNET-Analyzer occurrence meta-model on GitHub
+    adapted from BirdNET-Analyzer occurrence meta-model v2.4 on GitHub
 
     Args:
-        checkpoint_url: url to .tflite checkpoint on GitHub, or a local path to the .tflite file
-        label_url: url to .txt file with class labels, or a local path to the .txt file
+        version: BirdNET version to use for meta-model.
+            Currently only 2.4 is supported for automatic download.
+            Can specify other veresion if providing paths to local checkpoint and label files
+        checkpoint_path: path to .tflite checkpoint file
+        label_path: path to .txt file with class labels
         num_tflite_threads: number of threads for TFLite interpreter
-        cache_dir: directory to cache downloaded files (uses default cache if None)
 
     Returns:
         model object with methods for generating species probabilities and species lists
@@ -351,14 +489,15 @@ class BirdNETOccurrenceModel:
 
     def __init__(
         self,
-        checkpoint_url="https://github.com/kahst/BirdNET-Analyzer/blob/v1.3.1/checkpoints/V2.4/BirdNET_GLOBAL_6K_V2.4_MData_Model_V2_FP16.tflite",
-        label_url="https://github.com/kahst/BirdNET-Analyzer/blob/v1.3.1/labels/V2.4/BirdNET_GLOBAL_6K_V2.4_Labels_af.txt",
+        version="2.4",
+        checkpoint_path=None,
+        label_path=None,
         num_tflite_threads=1,
-        cache_dir=None,
     ):
         # only require tensorflow if/when this class is used
         try:
             import ai_edge_litert.interpreter as tflite
+            import huggingface_hub
 
             resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
         except ModuleNotFoundError as exc:
@@ -368,25 +507,21 @@ class BirdNETOccurrenceModel:
                 resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
             except ModuleNotFoundError as exc:
                 raise ModuleNotFoundError(
-                    "BirdNet requires tensorflow package to be installed. "
-                    "Install in your python environment with `pip install tensorflow`"
+                    "BirdNETOccurrenceModel requires the 'ai_edge_litert' package (or tensorflow), which is "
+                    "missing from the environment. Install with: pip install ai-edge-litert"
                 ) from exc
 
-        self.version = "2.4"
+        self.version = str(version)
 
         # load class list:
-        if label_url.startswith("http"):
-            label_path = download_cached_file(
-                label_url,
-                filename=None,
-                model_name="birdnet",
-                model_version=self.version,
-                cache_dir=cache_dir,
+        if label_path is None:
+            label_path = huggingface_hub.hf_hub_download(
+                repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
+                filename=BIRDNET_HF_HANDLES[self.version]["labels"],
             )
-        else:
-            label_path = label_url
-        label_path = Path(label_path).resolve()  # get absolute path
-        assert label_path.exists(), f"Label path {label_path} does not exist"
+        else:  # assert local path exists
+            label_path = Path(label_path).resolve()
+            assert label_path.exists(), f"Label path {label_path} does not exist"
 
         # labels.txt is a single column of class names without a header
         self.classes = pd.read_csv(label_path, header=None)[0].values
@@ -395,20 +530,14 @@ class BirdNETOccurrenceModel:
         self.common_names = [c.split("_")[1] for c in self.classes]
 
         # download model if URL, otherwise find it at local path:
-        if checkpoint_url.startswith("http"):
-            print("downloading model from URL...")
-            model_path = download_cached_file(
-                checkpoint_url,
-                filename=None,
-                model_name="birdnet",
-                model_version=self.version,
-                cache_dir=cache_dir,
+        if checkpoint_path is None:
+            model_path = huggingface_hub.hf_hub_download(
+                repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
+                filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP32_metamodel"],
             )
         else:
-            model_path = checkpoint_url
-
-        model_path = str(Path(model_path).resolve())  # get absolute path as string
-        assert Path(model_path).exists(), f"Model path {model_path} does not exist"
+            model_path = Path(checkpoint_path).resolve()
+            assert model_path.exists(), f"Model path {model_path} does not exist"
 
         self.interpreter = tflite.Interpreter(
             model_path=model_path,
@@ -420,17 +549,23 @@ class BirdNETOccurrenceModel:
         self.input_layer_index = self.interpreter.get_input_details()[0]["index"]
         self.output_layer_index = self.interpreter.get_output_details()[0]["index"]
 
-    def species_probabilities(self, lat, lon, week):
+    def species_probabilities(self, lat, lon, week=None):
         """Predicts the probability for each species at lat/lon/week.
 
         Args:
-            lat: The latitude.
-            lon: The longitude.
-            week: The week of the year [1-48]. Use -1 for yearlong.
+            lat: The latitude, in [-90, 90].
+            lon: The longitude, in [-180, 180].
+            week: The week of the year [1-48]. None (default) or -1 for year-round.
+                (The model treats any week <= 0 as year-round.)
 
         Returns:
-            A list of probabilities for all species.
+            An array of relative probabilities, one per class (in the order of `.classes`).
         """
+        if lat is None or lon is None:
+            raise ValueError(f"lat and lon are required; got lat={lat}, lon={lon}")
+        # the model takes week -1 to mean year-round
+        if week is None:
+            week = -1
 
         # Prepare mdata as sample
         sample = np.expand_dims(np.array([lat, lon, week], dtype="float32"), 0)
@@ -443,9 +578,9 @@ class BirdNETOccurrenceModel:
 
     def get_species_list(
         self,
-        lat=-1,
-        lon=-1,
-        week=-1,
+        lat,
+        lon,
+        week=None,
         threshold=0.03,
     ):
         """Predicts the species list at the coordinates and week of year, based on occurrence threshold
@@ -454,27 +589,43 @@ class BirdNETOccurrenceModel:
 
         Note that the probability is relative to the most common species rather than absolute occurrence rate.
 
+        Pass lat=None and lon=None to return the full species list without filtering.
+
         Args:
-            lat (float, optional): Latitude of the location for species filtering. Defaults to -1 (no filtering by location).
-            lon (float, optional): Longitude of the location for species filtering. Defaults to -1 (no filtering by location).
-            week (int, optional): Week of the year for species filtering. Defaults to -1 (no filtering by time).
+            lat (float or None): Latitude of the location for species filtering.
+                None (with lon=None) for no filtering by location.
+            lon (float or None): Longitude of the location for species filtering.
+                None (with lat=None) for no filtering by location.
+            week (int, optional): Week of the year [1-48] for species filtering.
+                Defaults to None (year-round). The value -1 is also accepted for year-round.
             threshold (float, optional): Species frequency threshold for filtering. Defaults to 0.03.
 
         Returns:
-            A sorted dataframe with columns: scientific_name, common_name, probability
+            A dataframe with columns: scientific_name, common_name, relative_probability,
+            sorted by relative_probability (descending). With lat=lon=None, every class
+            is returned in label order, with relative_probability NaN.
         """
-        # Make species probability prediction
-        species_probs = self.species_probabilities(lat, lon, week)
-
         species_df = pd.DataFrame(
             {
                 "scientific_name": self.scientific_names,
                 "common_name": self.common_names,
-                "relative_probability": species_probs,
             }
         )
 
-        # Apply threshold
+        if lat is None and lon is None:
+            # no location: return the entire species list, unscored
+            species_df["relative_probability"] = np.nan
+            return species_df
+        if lat is None or lon is None:
+            raise ValueError(
+                "Pass both lat and lon, or neither (lat=None, lon=None) for every class; "
+                f"got lat={lat}, lon={lon}"
+            )
+
+        # Make species probability prediction
+        species_df["relative_probability"] = self.species_probabilities(lat, lon, week)
+
+        # filter species to the occurrence threshold
         filtered_df = species_df[species_df["relative_probability"] >= threshold]
 
         # Sort by relative probability and return

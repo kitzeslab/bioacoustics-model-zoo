@@ -1,7 +1,10 @@
 from opensoundscape import CNN as _CNN
+import opensoundscape
 from opensoundscape.ml.cnn_architectures import resnet18
 import torch
+from packaging.version import Version
 from bioacoustics_model_zoo.utils import register_bmz_model
+import warnings
 
 
 @register_bmz_model
@@ -23,6 +26,10 @@ class RanaSierraeCNN(_CNN):
 
         Note: uses torch.hub, which caches files in ~/.cache/torch/hub/ by default
         rather than in the bioacoustics model zoo's cache location.
+
+        Note 2: This model was traing with OpenSoundscape <0.13.0, which computed spectrograms
+        differently than later versions. The model will produce different outputs if used with
+        OpenSoundscape >=0.13.0, and performance may suffer dramatically.
         """
         # initialize resnet with random weights, since we will load pre-trained weights
         arch = resnet18(num_classes=2, weights=None)
@@ -32,19 +39,28 @@ class RanaSierraeCNN(_CNN):
             sample_duration=2.0,
             single_target=True,
             channels=3,
+            sample_rate=None,
+            # bandpass spectrograms to 300-2000 Hz
+            # (opensoundscape >=0.13 only adds the bandpass action when a range is given)
+            bandpass_range=(300, 2000),
         )
 
-        # modify preprocessing of the CNN:
-        # bandpass spectrograms to 300-2000 Hz
-        self.preprocessor.pipeline.bandpass.set(min_f=300, max_f=2000)
-
         # use legacy interpolation mode
-        self.preprocessor.pipeline.to_tensor.set(use_skimage=True)
+        if Version(opensoundscape.__version__) >= Version("0.13.0"):
+            warnings.warn(
+                """This model was trained with OpenSoundscape <0.13.0, which
+                computed spectrograms differently than later versions. The model
+                will produce different outputs if used with OpenSoundscape
+                >=0.13.0, and performance may suffer dramatically."""
+            )
+        else:
+            self.preprocessor.pipeline.to_tensor.set(use_skimage=True)
 
         # modify augmentation routine parameters
         self.preprocessor.pipeline.frequency_mask.set(max_masks=5, max_width=0.1)
         self.preprocessor.pipeline.time_mask.set(max_masks=5, max_width=0.1)
-        self.preprocessor.pipeline.add_noise.set(std=0.01)
+        # note: the original training used add_noise(std=0.01), which has no
+        # equivalent in opensoundscape >=0.13; the default adaptive_random_noise is kept
 
         # decrease the learning rate from the default value
         self.optimizer_params["lr"] = 0.002

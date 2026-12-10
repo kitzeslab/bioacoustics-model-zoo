@@ -1,18 +1,90 @@
 import requests
 from opensoundscape.ml.dataloaders import SafeAudioDataloader
+from opensoundscape.preprocess.actions import AudioTrim, register_action_cls
 import numpy as np
 from pathlib import Path
-
-
-def register_model(cls):
-    """Register a model class to be visible in bmz.list_models()
-
-    Args:
-        cls: class to register
-    """
-
+import torch
+import hashlib
+import importlib
 
 BMZ_MODEL_LIST = []
+
+
+def require(module, install_hint, needed_by=None):
+    """Import and return an optional dependency, or raise an informative ImportError
+
+    Model modules call this at use time (e.g. in a model's __init__) rather than
+    importing optional packages at module level, so that every model class can be
+    imported, documented, and registered even when its dependencies are missing.
+
+    Args:
+        module: name of the module to import, e.g. "tensorflow" or "timm.models"
+        install_hint: shell command or instructions for installing the package
+        needed_by: optional name of the model or feature that needs the package,
+            used in the error message
+
+    Returns:
+        the imported module
+    """
+    try:
+        return importlib.import_module(module)
+    except ImportError as e:
+        who = f"{needed_by} requires" if needed_by else "This model requires"
+        raise ImportError(
+            f"{who} the '{module}' package, which is missing from the environment. "
+            f"Install with: {install_hint}"
+        ) from e
+
+
+def perch_normalize(audio, peak_level=0.25):
+    """Subtract the mean, then scale so the max absolute value is `peak_level`
+
+    Matches perch_hoplite's TaxonomyModelTF.normalize_audio, the preprocessing
+    used for Perch v1 and Perch v2. Unlike opensoundscape.Audio.normalize, the
+    mean (DC offset) is removed first. All-zero audio is returned unchanged.
+
+    Args:
+        audio: opensoundscape.Audio object
+        peak_level: maximum absolute value of the returned samples [default: 0.25]
+
+    Returns:
+        new Audio object with normalized samples
+    """
+    samples = audio.samples - np.mean(audio.samples)
+    peak = np.max(np.abs(samples)) if len(samples) > 0 else 0
+    if peak > 0:
+        samples = samples / peak * peak_level
+    return audio._spawn(samples=samples)
+
+
+@register_action_cls
+class CenteredAudioTrim(AudioTrim):
+    """AudioTrim that pads short audio with silence on both sides instead of the end
+
+    Matches perch_hoplite's `frame_audio`, which centers audio shorter than the
+    model's window (`librosa.util.pad_center`; with an odd number of padding
+    samples, the extra one goes at the end). Applies to any clip shorter than
+    `target_duration`: a whole file shorter than the window, or the final clip
+    of a file when predicting with `final_clip="extend"`.
+
+    Parameters are the same as AudioTrim (see opensoundscape trim_audio).
+    """
+
+    def __call__(self, sample, **kwargs):
+        params = dict(self.params, **kwargs)
+        audio = sample.data
+        if (
+            params.get("extend", True)
+            and params["target_duration"] is not None
+            and len(audio.samples) > 0
+        ):
+            padded = audio.pad_to(params["target_duration"])
+            # Audio.pad builds the padding in float64; keep the input dtype
+            sample.data = padded._spawn(
+                samples=padded.samples.astype(audio.samples.dtype, copy=False)
+            )
+        # audio is now long enough, so trim_audio only trims (no end padding)
+        self.action_fn(sample, **params)
 
 
 def list_models():
@@ -27,7 +99,8 @@ def describe_models():
     for model in BMZ_MODEL_LIST:
         if model.__doc__ is not None:
             txt = model.__doc__.split("\n")[0]
-        elif model.__init__.__doc__ is not None:
+        elif model.__init__ is not object.__init__ and model.__init__.__doc__:
+            # skip object.__init__'s generic "Initialize self..." docstring
             txt = model.__init__.__doc__.split("\n")[0]
         else:
             txt = "no description"
@@ -74,6 +147,23 @@ def download_file(url, save_dir=".", verbose=False, redownload_existing=False):
     return save_path
 
 
+def verify_file_sha256(file_path: str, expected_sha256: str) -> bool:
+    """Computes the SHA256 hash of a file and verifies it against an expected string."""
+    sha256_hash = hashlib.sha256()
+
+    # Open the file in binary read mode ('rb')
+    with open(file_path, "rb") as f:
+        # Read the file in 64KB blocks to prevent memory crashes on large files
+        for byte_block in iter(lambda: f.read(65536), b""):
+            sha256_hash.update(byte_block)
+
+    # Get the hex string format of the calculated hash
+    calculated_sha256 = sha256_hash.hexdigest()
+
+    # Strip whitespace and compare case-insensitively
+    return calculated_sha256.lower() == expected_sha256.strip().lower()
+
+
 def download_cached_file(
     url,
     filename,
@@ -82,6 +172,7 @@ def download_cached_file(
     cache_dir=None,
     verbose=False,
     redownload_existing=False,
+    sha256=None,
 ):
     """Download a file to cache directory if not already cached.
 
@@ -97,7 +188,8 @@ def download_cached_file(
         cache_dir (str or Path, optional): Override cache directory
         verbose (bool): Print download messages
         redownload_existing (bool): Re-download even if file exists
-
+        sha256 (str, optional): Expected SHA256 hash of the downloaded file
+            - if file exists and hash does not match, re-downloads the file
     Returns:
         Path: Path to the cached file
     """
@@ -127,9 +219,19 @@ def download_cached_file(
         )
         and not redownload_existing
     ):
-        if verbose:
-            print(f"File {filename} found in cache at {cached_file_path}")
-        return cached_file_path
+        # If sha256 is provided, verify the hash
+        skip_download = verify_file_sha256(cached_file_path, sha256) if sha256 else True
+        if skip_download:
+            if verbose:
+                print(f"File {filename} found in cache at {cached_file_path}")
+            return cached_file_path
+        else:
+            if verbose:
+                print(
+                    f"File {filename} found in cache but SHA256 hash does not match. Re-downloading."
+                )
+            # remove the existing file with incorrect hash
+            # Path(cached_file_path).unlink()
 
     # Download to cache directory
     model_cache_dir = get_model_cache_dir(
@@ -262,9 +364,27 @@ def collate_to_np_array(audio_samples):
         ) from exc
 
 
+def collate_to_torch_tensor(audio_samples):
+    """
+    takes list of AudioSample objects with type(sample.data)==opensoundscape.Audio
+    and returns (samples, labels);
+        - samples is torch.tensor of shape [batch, length of audio signal]
+        - labels is torch.tensor of shape [batch, n_classes]
+    """
+    try:
+        return (
+            torch.tensor([a.data.samples for a in audio_samples]),
+            torch.tensor([a.labels.values for a in audio_samples]),
+        )
+    except Exception as exc:
+        raise ValueError(
+            "Must pass list of AudioSample with Audio object as .data"
+        ) from exc
+
+
 class AudioSampleArrayDataloader(SafeAudioDataloader):
     def __init__(self, *args, **kwargs):
-        """Load samples with specific collate function
+        """Load audio samples, collating to np.array of audio signals unless collate_fn is specified.
 
         Collate function takes list of AudioSample objects with type(.data)=opensoundscape.Audio
         and returns np.array of shape [batch, length of audio signal]
@@ -272,5 +392,25 @@ class AudioSampleArrayDataloader(SafeAudioDataloader):
         Args:
             see SafeAudioDataloader
         """
-        kwargs.update({"collate_fn": collate_to_np_array})
+        if not "collate_fn" in kwargs or kwargs["collate_fn"] is None:
+            kwargs.update({"collate_fn": collate_to_np_array})
         super(AudioSampleArrayDataloader, self).__init__(*args, **kwargs)
+
+
+class Ensemble(torch.nn.Module):
+    """Ensemble of multiple models for classification
+
+    Args:
+        models: list of models to use in the ensemble
+    """
+
+    def __init__(self, models):
+        super(Ensemble, self).__init__()
+        self.models = models
+        for i, m in enumerate(models):
+            self.add_module(f"model_{i}", m)
+
+    def forward(self, x):
+        """forward pass through the ensemble, average outputs from across models"""
+        outputs = [model(x) for model in self.models]
+        return torch.mean(torch.stack(outputs), dim=0)

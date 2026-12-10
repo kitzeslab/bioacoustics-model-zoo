@@ -1,148 +1,241 @@
-"""Test suite for conditional import system functionality."""
+"""Tests for handling of optional dependencies
+
+Every model class is importable from the top-level package even when its optional
+dependencies are missing: model modules import optional packages only when a model
+is used, and raise an informative ImportError then. These tests hide the optional
+packages in a subprocess (so the current interpreter's imports are unaffected) and
+check that the real classes are still imported and registered.
+"""
+
+import subprocess
+import sys
+import textwrap
 
 import pytest
-from bioacoustics_model_zoo.utils import register_bmz_model
+
+from bioacoustics_model_zoo.utils import register_bmz_model, require
+
+# optional packages that no model module may import at module level
+OPTIONAL_PACKAGES = [
+    "tensorflow",
+    "kagglehub",
+    "ai_edge_litert",
+    "timm",
+    "cv2",
+    "transformers",
+    "hawkears",
+    "britekit",
+    "sound_event_detection",
+    "birdnames",
+    "batdetect2",
+    "safetensors",
+    "resampy",
+]
+
+EXPECTED_MODELS = [
+    "BirdNET_V2",
+    "BirdNET_V3",
+    "BirdNETOccurrenceModel",
+    "BirdNETGeomodel",
+    "Perch",
+    "Perch2",
+    "Perch2LiteRT",
+    "YAMNet",
+    "SeparationModel",
+    "HumpbackWhale",
+    "MultiSpeciesWhale",
+    "HawkEars",
+    "HawkEars_Embedding",
+    "HawkEars_Low_Band",
+    "HawkEars_v010",
+    "HawkEars2",
+    "BirdSetConvNeXT",
+    "BirdSetEfficientNetB1",
+    "BirdCODE",
+    "BirdMixIT",
+    "BatDetect2",
+    "RanaSierraeCNN",
+]
+
+# models whose __init__ should raise ImportError before any download when the
+# optional packages are hidden, mapped to positional args for __init__
+MODELS_REQUIRING_OPTIONAL_PACKAGES = {
+    "BirdNET_V2": (),
+    "Perch": (),
+    "Perch2": (),
+    "Perch2LiteRT": (),
+    "YAMNet": (),
+    "SeparationModel": ("unused_checkpoint_path",),
+    "HumpbackWhale": (),
+    "MultiSpeciesWhale": (),
+    "HawkEars": (),
+    "HawkEars_v010": (),
+    "HawkEars2": (),
+    "BirdSetConvNeXT": (),
+    "BirdSetEfficientNetB1": (),
+    "BirdCODE": (),
+    "BirdMixIT": (),
+}
 
 
-class TestConditionalImports:
-    """Test the conditional import system for optional dependencies."""
-    
-    def test_missing_dependency_class_structure(self):
-        """Test that missing dependency classes have proper structure."""
-        from bioacoustics_model_zoo import MissingTFDependency, MissingTFLiteDependency
-        
-        # Test error message structure
+def run_without_optional_packages(code):
+    """Run `code` in a fresh interpreter in which OPTIONAL_PACKAGES cannot be imported
+
+    Returns the subprocess's stdout; fails the test if the subprocess fails.
+    """
+    prelude = textwrap.dedent(
+        f"""
+        import sys
+
+        # opensoundscape is a required dependency, and may itself import some of
+        # these packages (e.g. torchmetrics imports transformers when installed),
+        # so load it before hiding them
+        import opensoundscape
+
+        BLOCKED = {OPTIONAL_PACKAGES!r}
+        PRELOADED = {{
+            m for m in sys.modules if m.split(".")[0] in BLOCKED
+        }}
+
+        # a None entry in sys.modules makes `import name` raise ModuleNotFoundError
+        # and importlib.util.find_spec(name) return None, as if it were not installed.
+        # Hide already-loaded submodules too: `import pkg.sub` returns a loaded
+        # submodule without checking its parent package
+        for name in BLOCKED + sorted(PRELOADED):
+            sys.modules[name] = None
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", prelude + textwrap.dedent(code)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert (
+        result.returncode == 0
+    ), f"subprocess failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+    return result.stdout
+
+
+class TestRequire:
+    def test_returns_module(self):
+        import json
+
+        assert require("json", "n/a") is json
+
+    def test_missing_module_raises_informative_import_error(self):
         with pytest.raises(ImportError) as exc_info:
-            MissingTFDependency()
-        assert "Tensorflow" in str(exc_info.value)
-        assert "required" in str(exc_info.value)
-        
-        with pytest.raises(ImportError) as exc_info:
-            MissingTFLiteDependency()
-        assert "ai_edge_litert" in str(exc_info.value)
-        assert "required" in str(exc_info.value)
-    
-    def test_conditional_model_imports(self):
-        """Test that models are conditionally imported based on dependencies."""
-        from bioacoustics_model_zoo import list_models
-        
-        models = list_models()
-        
-        # All models should be present in some form (either real or missing dependency)
-        expected_models = [
-            "BirdNET", "Perch", "YAMNet", "SeparationModel",
-            "HawkEars", "HawkEars_Embedding", "HawkEars_Low_Band", "HawkEars_v010",
-            "BirdSetConvNeXT", "BirdSetEfficientNetB1", "RanaSierraeCNN"
-        ]
-        
-        for model_name in expected_models:
-            assert model_name in models, f"Model {model_name} not found in list_models()"
-            assert models[model_name] is not None
-    
-    def test_birdnet_dependency_handling(self):
-        """Test BirdNET handles dependencies correctly."""
-        from bioacoustics_model_zoo import list_models
-        
-        models = list_models()
-        assert "BirdNET" in models
-        
-        # Try to instantiate - it should either work or raise ImportError
-        BirdNETClass = models["BirdNET"]
-        try:
-            model = BirdNETClass()
-            assert hasattr(model, 'predict')  # Should have predict method if successful
-        except ImportError as e:
-            assert "required" in str(e).lower() or "missing" in str(e).lower()
-    
-    def test_model_registration_with_missing_deps(self):
-        """Test that models with missing dependencies are still registered."""
-        from bioacoustics_model_zoo.utils import BMZ_MODEL_LIST
-        
-        # Create a mock missing dependency class
-        @register_bmz_model
-        class MockMissingDependency:
-            """Mock model with missing dependencies."""
-            def __init__(self):
-                raise ImportError("Mock dependency missing")
-        
-        # Should be registered despite raising ImportError
-        assert MockMissingDependency in BMZ_MODEL_LIST
-        
-        # Should appear in list_models
-        from bioacoustics_model_zoo import list_models
-        models = list_models()
-        assert "MockMissingDependency" in models
-    
-    def test_hawkears_dependency_combinations(self):
-        """Test HawkEars dependency handling for different missing combinations."""
-        # This tests the logic: if timm is None or torchaudio is None
-        
-        # We can't easily mock the import-time checks, but we can test 
-        # that the MissingHawkearsDependency class works correctly
-        from bioacoustics_model_zoo import MissingHawkearsDependency
-        
-        with pytest.raises(ImportError) as exc_info:
-            MissingHawkearsDependency()
-        
-        error_msg = str(exc_info.value).lower()
-        assert "timm" in error_msg
-        assert "torchaudio" in error_msg
-        assert "required" in error_msg
-    
-    def test_birdset_dependency_combinations(self):
-        """Test BirdSet dependency handling."""
-        from bioacoustics_model_zoo import MissingBirdSetDependency
-        
-        with pytest.raises(ImportError) as exc_info:
-            MissingBirdSetDependency()
-        
-        error_msg = str(exc_info.value)
-        assert "BirdSetConvNeXT" in error_msg
-        assert "transformers" in error_msg
-    
-    def test_all_models_have_proper_error_handling(self):
-        """Test that all models either work or raise appropriate ImportError."""
-        from bioacoustics_model_zoo import list_models
-        
-        models = list_models()
-        
-        for model_name, model_class in models.items():
+            require("not_a_real_package_xyz", "pip install xyz", needed_by="MyModel")
+        msg = str(exc_info.value)
+        assert "MyModel requires" in msg
+        assert "not_a_real_package_xyz" in msg
+        assert "pip install xyz" in msg
+        assert isinstance(exc_info.value.__cause__, ImportError)
+
+
+@pytest.mark.slow
+class TestMissingOptionalPackages:
+    def test_package_imports_real_classes(self):
+        out = run_without_optional_packages(
+            f"""
+            import bioacoustics_model_zoo as bmz
+
+            # no model module tried to import an optional package at module level
+            # (the attempt would fail, so check that nothing swallowed the error)
+            loaded = [
+                m for m, mod in sys.modules.items()
+                if mod is not None and m.split(".")[0] in BLOCKED and m not in PRELOADED
+            ]
+            assert not loaded, loaded
+
+            models = bmz.list_models()
+            for name in {EXPECTED_MODELS!r}:
+                assert name in models, f"{{name}} not registered"
+                cls = getattr(bmz, name)
+                assert models[name] is cls
+                # the real class, defined in its own module, not a stand-in
+                assert cls.__module__.startswith("bioacoustics_model_zoo."), cls.__module__
+                assert cls.__module__ != "bioacoustics_model_zoo", name
+            print("ok")
+            """
+        )
+        assert "ok" in out
+
+    def test_models_raise_informative_import_error(self):
+        out = run_without_optional_packages(
+            f"""
+            import bioacoustics_model_zoo as bmz
+
+            for name, args in {MODELS_REQUIRING_OPTIONAL_PACKAGES!r}.items():
+                try:
+                    getattr(bmz, name)(*args)
+                except ImportError as e:
+                    msg = str(e).lower()
+                    assert "requires" in msg or "required" in msg, (name, str(e))
+                    assert "install" in msg, (name, str(e))
+                else:
+                    raise AssertionError(f"{{name}}() did not raise ImportError")
+            print("ok")
+            """
+        )
+        assert "ok" in out
+
+    def test_birdset_logits_classes_resolve_lazily(self):
+        """the transformers-based helper classes are module attributes only on demand"""
+        out = run_without_optional_packages(
+            """
+            from bioacoustics_model_zoo.bmz_birdset import bmz_birdset_convnext
+
             try:
-                # Try to instantiate the model
-                instance = model_class()
-                # If it works, it should have basic attributes
-                # (This test will only pass for models with available dependencies)
-                
+                bmz_birdset_convnext.ConvNextForImageClassificationLogits
             except ImportError as e:
-                # If it raises ImportError, that's expected for missing dependencies
-                assert "required" in str(e).lower() or "missing" in str(e).lower()
-                
-            except Exception as e:
-                # Other exceptions might be okay (e.g., file not found for checkpoints)
-                # but we should not get syntax errors or attribute errors
-                assert not isinstance(e, (SyntaxError, AttributeError))
-    
-    def test_import_fallback_behavior(self):
-        """Test that the import system gracefully handles missing packages."""
-        # Test the pattern used in __init__.py for handling missing imports
-        
-        # Simulate the try/except pattern
+                assert "transformers" in str(e)
+            else:
+                raise AssertionError("expected ImportError")
+            print("ok")
+            """
+        )
+        assert "ok" in out
+
+
+class TestRegistration:
+    def test_model_registration(self):
+        """classes decorated with @register_bmz_model appear in list_models()"""
+        from bioacoustics_model_zoo import list_models
+        from bioacoustics_model_zoo.utils import BMZ_MODEL_LIST
+
+        @register_bmz_model
+        class MockModel:
+            """Mock model."""
+
         try:
-            import nonexistent_package
-            has_package = True
-        except ImportError:
-            has_package = False
-            nonexistent_package = None
-        
-        assert not has_package
-        assert nonexistent_package is None
-        
-        # This pattern should allow the conditional import logic to work
-        if nonexistent_package is None:
-            class MockMissingClass:
-                def __init__(self):
-                    raise ImportError("Package not available")
-            
-            assert MockMissingClass is not None
-            with pytest.raises(ImportError):
-                MockMissingClass()
+            assert MockModel in BMZ_MODEL_LIST
+            assert list_models()["MockModel"] is MockModel
+        finally:
+            BMZ_MODEL_LIST.remove(MockModel)
+
+    def test_all_expected_models_registered(self):
+        from bioacoustics_model_zoo import list_models
+
+        models = list_models()
+        for name in EXPECTED_MODELS:
+            assert name in models, f"Model {name} not found in list_models()"
+
+
+def test_birdset_logits_class_is_picklable():
+    """the lazily created BirdSet helper classes pickle by module-level name"""
+    pytest.importorskip("transformers")
+    import pickle
+
+    from bioacoustics_model_zoo.bmz_birdset import (
+        bmz_birdset_convnext,
+        bmz_birdset_efficientnetB1,
+    )
+
+    for module, name in [
+        (bmz_birdset_convnext, "ConvNextForImageClassificationLogits"),
+        (bmz_birdset_efficientnetB1, "EfficientNetLogits"),
+    ]:
+        cls = getattr(module, name)
+        assert cls.__name__ == name
+        assert pickle.loads(pickle.dumps(cls)) is cls

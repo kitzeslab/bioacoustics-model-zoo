@@ -1,8 +1,14 @@
-from transformers import EfficientNetForImageClassification
+import functools
+
+import torch
 from opensoundscape import SpectrogramClassifier
-from opensoundscape.preprocess.preprocessors import register_preprocessor_cls
+from opensoundscape.preprocess.preprocessors import (
+    preprocessor_from_dict,
+    register_preprocessor_cls,
+)
+from opensoundscape.ml.cnn import register_model_cls
 from bioacoustics_model_zoo.bmz_birdset.birdset_preprocessing import BirdsetPreprocessor
-from bioacoustics_model_zoo.utils import register_bmz_model
+from bioacoustics_model_zoo.utils import register_bmz_model, require
 from bioacoustics_model_zoo.cache import get_model_cache_dir
 
 
@@ -22,19 +28,45 @@ class EfficientnetBirdsetPreprocessor(BirdsetPreprocessor):
         self.pipeline.rescale.set(input_mean=-4.268, input_std=4.569)
 
 
-class EfficientNetLogits(EfficientNetForImageClassification):
-    """simplfy forward call to just return logits
+@functools.cache
+def _efficientnet_logits_cls():
+    """Build EfficientNetLogits on first use
 
-    parent class forward call returns object containing logits, loss, intermediate outputs
+    The parent class comes from `transformers`, an optional dependency, so the
+    subclass is created at use time rather than at import time.
     """
+    transformers = require(
+        "transformers",
+        "pip install transformers torchvision",
+        needed_by="BirdSetEfficientNetB1",
+    )
 
-    def forward(self, pixel_values=None, labels=None, **kwargs):
-        # do not pass labels, so that loss is not computed
-        # we compute the loss elsewhere if required
-        return super().forward(pixel_values, labels=None, **kwargs).logits
+    class EfficientNetLogits(transformers.EfficientNetForImageClassification):
+        """simplfy forward call to just return logits
+
+        parent class forward call returns object containing logits, loss, intermediate outputs
+        """
+
+        def forward(self, pixel_values=None, labels=None, **kwargs):
+            # do not pass labels, so that loss is not computed
+            # we compute the loss elsewhere if required
+            return super().forward(pixel_values, labels=None, **kwargs).logits
+
+    # make the class picklable as a module-level name (resolved by __getattr__ below)
+    EfficientNetLogits.__module__ = __name__
+    EfficientNetLogits.__qualname__ = "EfficientNetLogits"
+    return EfficientNetLogits
+
+
+def __getattr__(name):
+    # lazily provide the transformers-based class as a module attribute
+    if name == "EfficientNetLogits":
+        return _efficientnet_logits_cls()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @register_bmz_model
+@register_model_cls
 class BirdSetEfficientNetB1(SpectrogramClassifier):
     """BirdSet EfficientNetB1 global bird species foundation model
 
@@ -86,7 +118,7 @@ class BirdSetEfficientNetB1(SpectrogramClassifier):
         # Get cache directory for BirdSet models
         hf_cache_dir = str(get_model_cache_dir("birdset_efficientnetb1", cache_dir))
 
-        model = EfficientNetLogits.from_pretrained(
+        model = _efficientnet_logits_cls().from_pretrained(
             "DBD-research-group/EfficientNet-B1-BirdSet-XCL",
             cache_dir=hf_cache_dir,
             ignore_mismatched_sizes=True,
@@ -95,12 +127,37 @@ class BirdSetEfficientNetB1(SpectrogramClassifier):
         # use name_conversions github repo to convert between these codes and common/scientific names
         classes = [model.config.id2label[i] for i in range(model.num_labels)]
 
-        super().__init__(model, classes=classes, sample_duration=5)
-
-        self.preprocessor = EfficientnetBirdsetPreprocessor()
+        super().__init__(
+            model,
+            classes=classes,
+            sample_duration=5,
+            sample_rate=32000,
+            preprocessor_cls=EfficientnetBirdsetPreprocessor,
+        )
         self.network.to(self.device)
 
         # define default classifier, embedding, and gradcam layers
         self.network.classifier_layer = "classifier"
         self.network.embedding_layer = "efficientnet.pooler"
         self.network.cam_layer = "efficientnet.encoder.blocks.1"
+        self.embedding_size = self.network.classifier.in_features
+
+    @classmethod
+    def load(cls, path, device=None):
+        """load model from a local file path
+
+        Args:
+            path (str): local file path
+            device (torch.device, optional): device to load model on
+        """
+        trained_model_content = torch.load(
+            path, map_location=device, weights_only=False
+        )
+        m = cls()
+        m.change_classes(trained_model_content["classes"])
+        m.network.load_state_dict(trained_model_content["weights"])
+        # re-apply any custom preprocessing
+        m.preprocessor = preprocessor_from_dict(
+            trained_model_content["preprocessor_dict"]
+        )
+        return m
