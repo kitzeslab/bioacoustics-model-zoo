@@ -16,8 +16,8 @@ Known differences:
 - BMZ also returns the trailing partial clip (zero-padded); upstream drops it.
   Only the clips that both produce are compared.
 - Stereo: upstream cannot process it; the test gives upstream BMZ's mono mix.
-- Classes: Perch2LiteRT has no class names (classes are 0..14794); only the
-  count is checked. Class order is checked implicitly by the logit comparison.
+- Classes: the ordered class names are checked against the upstream asset.
+  Class order is also checked implicitly by the logit comparison.
 
 - Before 2026-12, Perch2LiteRT padded short files and the final clip at the
   end rather than centering them (fixed: CenteredAudioTrim, as in Perch2), and
@@ -87,7 +87,7 @@ def run_upstream(model, audio_path, audio_key):
 
 
 def test_same_classes_and_framing(upstream_model, bmz_model):
-    assert len(bmz_model.classes) == len(upstream_model.class_list["labels"].classes)
+    assert list(bmz_model.classes) == list(upstream_model.class_list["labels"].classes)
     assert bmz_model.sample_duration == upstream_model.window_size_s
     assert bmz_model.preprocessor.sample_rate == upstream_model.sample_rate
 

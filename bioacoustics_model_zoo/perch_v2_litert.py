@@ -1,3 +1,4 @@
+import csv
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +19,34 @@ from bioacoustics_model_zoo.utils import (
 )
 
 
+def _load_perch_v2_labels(path):
+    """Read the ordered class identifiers from the original Perch v2 label asset."""
+    try:
+        with Path(path).open(encoding="utf-8", newline="") as label_file:
+            rows = csv.reader(label_file, strict=True)
+            if next(rows, None) != ["inat2024_fsd50k"]:
+                raise ValueError(
+                    "Perch v2 labels.csv must have header 'inat2024_fsd50k'"
+                )
+            classes = []
+            for row in rows:
+                if len(row) != 1 or not row[0].strip():
+                    raise ValueError(
+                        "Perch v2 labels.csv contains a missing or malformed identifier"
+                    )
+                classes.append(row[0])
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise ValueError(f"Could not read Perch v2 labels.csv: {exc}") from exc
+
+    if len(classes) != 14795:
+        raise ValueError(
+            f"Perch v2 labels.csv must contain 14795 identifiers, got {len(classes)}"
+        )
+    if len(set(classes)) != len(classes):
+        raise ValueError("Perch v2 labels.csv contains duplicate identifiers")
+    return classes
+
+
 @register_bmz_model
 class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
     """load Perch v2.0 TFLite /Lite RT model
@@ -32,6 +61,10 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
     The model can be used to classify sounds from about 15,000 species (10,000 are birds), or
     to generate feature embeddings for audio files. It was trained on recordings from Xeno Canto
     and iNaturalist Sounds.
+
+    Original prediction columns use the ordered ``inat2024_fsd50k`` identifiers
+    rather than integer indices. They include taxonomic names and general
+    sound-event labels.
 
     The model is not "fine-tunable" - that is, you can train classification heads on the embeddings
     but cannot train the feature extractor weights.
@@ -94,17 +127,28 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
                 """
             ) from exc
 
+        # This CSV is byte-identical to assets/labels.csv in Google's Perch v2
+        # CPU/1 and GPU/2 releases; preserve its original output order and namespace.
+        labels_path = huggingface_hub.hf_hub_download(
+            repo_id="sammlapp/Perch_v2_headless",
+            filename="labels.csv",
+            revision="7ba46c747c8704e0f39db43a5ace44445a6a6def",
+        )
+        classes = _load_perch_v2_labels(labels_path)
+
         # initialize parent class with methods for training custom classifier head
         super().__init__(
             embedding_size=1536,
-            classes=list(range(14795)),  # class_lists["labels"]["classes"],
+            classes=classes,
             sample_duration=5,
             sample_rate=32000,
         )
 
         # download the model from HuggingFace or load from cache
         model_path = huggingface_hub.hf_hub_download(
-            repo_id="justinchuby/Perch-onnx", filename="perch_v2.tflite"
+            repo_id="justinchuby/Perch-onnx",
+            filename="perch_v2.tflite",
+            revision="da88bf8c37c0b3068fc706fe509f633b9fbd28c1",
         )
 
         self.tf_model = Interpreter(
