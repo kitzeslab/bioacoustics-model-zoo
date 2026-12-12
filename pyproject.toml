@@ -1,6 +1,6 @@
 [project]
 name = "bioacoustics-model-zoo"
-version = "0.14.0"
+version = "0.14.1"
 description = "Public repository of machine learning models for bioacoustics, with OpenSoundscape integration"
 authors = [{ name = "sammlapp", email = "sammlapp@gmail.com" }]
 readme = "README.md"
@@ -21,7 +21,7 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "opensoundscape~=0.13.2",
+    "opensoundscape~=0.13.5",
     "huggingface-hub>=0.33.4",
     "packaging>=20.0",
 ]
