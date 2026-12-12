@@ -78,11 +78,20 @@ def tiny_detector():
 
 @pytest.fixture
 def mock_hub():
-    """Patch the Hugging Face download to return a tiny FrameDetector"""
-    with patch(
-        "sound_event_detection.models.FrameDetector.from_hf_hub",
-        side_effect=lambda *args, **kwargs: tiny_detector(),
-    ) as mock:
+    """Patch the Hugging Face download to return a tiny FrameDetector
+
+    yields the mock of `hf_snapshot_cached`, which BirdCODE calls to find the files
+    """
+    with (
+        patch(
+            "bioacoustics_model_zoo.birdcode.hf_snapshot_cached",
+            return_value="/fake/snapshot",
+        ) as mock,
+        patch(
+            "sound_event_detection.models.FrameDetector.from_checkpoint_dir",
+            side_effect=lambda *args, **kwargs: tiny_detector(),
+        ),
+    ):
         yield mock
 
 
@@ -105,8 +114,10 @@ def audio_48k(tmp_path):
 @requires_birdcode
 class TestBirdCODEInit:
     def test_attributes(self, model, mock_hub):
+        # default: the pinned revision, not whatever is latest on the Hub
         mock_hub.assert_called_once_with(
-            "EarthSpeciesProject/sed-birdcode", revision=None
+            "EarthSpeciesProject/sed-birdcode",
+            revision="fd16e12a98360db51b4b6e9c23e29309a804661d",
         )
         assert list(model.classes) == LABELS
         assert model.sample_duration == 5.0

@@ -1,9 +1,9 @@
-import huggingface_hub
 import pandas as pd
 from opensoundscape import ONNXModel
 from opensoundscape.preprocess.actions import Action
 from bioacoustics_model_zoo.utils import (
     CenteredAudioTrim,
+    hf_download_cached,
     perch_normalize,
     register_bmz_model,
 )
@@ -11,11 +11,14 @@ from bioacoustics_model_zoo.utils import (
 PERCH2_ONNX_HF_HANDLES = {
     "with_classifier": {
         "repo": "justinchuby/Perch-onnx",
+        # pinned commits of the HF repos: files are loaded from the cache once downloaded
+        "revision": "da88bf8c37c0b3068fc706fe509f633b9fbd28c1",
         "checkpoint": "perch_v2.onnx",
         "no_dft_checkpoint": "perch_v2_no_dft.onnx",
     },
     "without_classifier": {
         "repo": "sammlapp/Perch_v2_headless",
+        "revision": "7ba46c747c8704e0f39db43a5ace44445a6a6def",
         "checkpoint": "perch_v2_embedding_only.onnx",
         "no_dft_checkpoint": "perch_v2_no_dft_embedding_only.onnx",
     },
@@ -38,17 +41,19 @@ class Perch2ONNX(ONNXModel):
         checkpoint_key = "no_dft_checkpoint" if no_dft else "checkpoint"
         model_path = PERCH2_ONNX_HF_HANDLES[key][checkpoint_key]
         # download or get local cached path to model from HuggingFace Hub
-        model_path = huggingface_hub.hf_hub_download(
+        model_path = hf_download_cached(
             repo_id=PERCH2_ONNX_HF_HANDLES[key]["repo"],
             filename=model_path,
+            revision=PERCH2_ONNX_HF_HANDLES[key]["revision"],
         )
         # load class list
         if headless:
             classes = []
         else:
-            labels_path = huggingface_hub.hf_hub_download(
+            labels_path = hf_download_cached(
                 repo_id="sammlapp/Perch_v2_headless",
                 filename="labels.csv",
+                revision=PERCH2_ONNX_HF_HANDLES["without_classifier"]["revision"],
             )
             classes = pd.read_csv(labels_path).values[:, 0].tolist()
         # Note: this will require onnx runtime in the environment

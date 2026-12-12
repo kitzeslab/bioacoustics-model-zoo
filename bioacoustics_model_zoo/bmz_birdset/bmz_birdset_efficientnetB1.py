@@ -8,7 +8,11 @@ from opensoundscape.preprocess.preprocessors import (
 )
 from opensoundscape.ml.cnn import register_model_cls
 from bioacoustics_model_zoo.bmz_birdset.birdset_preprocessing import BirdsetPreprocessor
-from bioacoustics_model_zoo.utils import register_bmz_model, require
+from bioacoustics_model_zoo.utils import (
+    from_pretrained_cached,
+    register_bmz_model,
+    require,
+)
 from bioacoustics_model_zoo.cache import get_model_cache_dir
 
 
@@ -118,10 +122,13 @@ class BirdSetEfficientNetB1(SpectrogramClassifier):
         # Get cache directory for BirdSet models
         hf_cache_dir = str(get_model_cache_dir("birdset_efficientnetb1", cache_dir))
 
-        model = _efficientnet_logits_cls().from_pretrained(
+        model = from_pretrained_cached(
+            _efficientnet_logits_cls(),
             "DBD-research-group/EfficientNet-B1-BirdSet-XCL",
             cache_dir=hf_cache_dir,
             ignore_mismatched_sizes=True,
+            # pinned commit of the HF repo: files are loaded from the cache once downloaded
+            revision="2db0607ef5c950f7d1a679663c0f4b89d029db6a",
         )
         # note that this class list seems to use the Birdnet 2022 taxonomy
         # use name_conversions github repo to convert between these codes and common/scientific names

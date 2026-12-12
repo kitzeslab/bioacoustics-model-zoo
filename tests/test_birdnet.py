@@ -255,6 +255,8 @@ def fake_birdnet3_files(tmp_path):
 
     def fake_download(repo_id, filename, *args, **kwargs):
         assert repo_id == "sammlapp/BirdNET-v3.0"
+        # files come from a pinned commit of the repo, not whatever is latest
+        assert len(kwargs["revision"]) == 40
         return str(tmp_path / filename)
 
     with patch("huggingface_hub.hf_hub_download", side_effect=fake_download):

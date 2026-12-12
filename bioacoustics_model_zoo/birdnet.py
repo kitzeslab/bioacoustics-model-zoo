@@ -12,6 +12,7 @@ from opensoundscape.preprocess.actions import AudioClipLoader, register_action_c
 from opensoundscape.ml.cnn import SpectrogramClassifier
 
 from bioacoustics_model_zoo.utils import (
+    hf_download_cached,
     AudioSampleArrayDataloader,
     collate_to_torch_tensor,
     register_bmz_model,
@@ -23,6 +24,8 @@ from bioacoustics_model_zoo.tensorflow_wrapper import (
 BIRDNET_HF_HANDLES = {
     "2.4": {
         "repo_id": "sammlapp/BirdNET_v2.4",
+        # pinned commit of the HF repo: files are loaded from the cache once downloaded
+        "revision": "ea9fa138d7e35a19a6e2dce28919a39045e5e4eb",
         "tflite_FP16_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP16.tflite",
         "tflite_FP32_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite",
         "tflite_FP32_metamodel": "V2.4/geomodel_v2.4_2024_model-fp32.tflite",
@@ -31,6 +34,8 @@ BIRDNET_HF_HANDLES = {
     },
     "3.0": {
         "repo_id": "sammlapp/BirdNET-v3.0",
+        # pinned commit of the HF repo: files are loaded from the cache once downloaded
+        "revision": "d63563505e715b41aa9e3966b31d9e44d7d99465",
         "pt_checkpoint": "BirdNET+_V3.0_Global_12K_FP32.pt",
         "onnx_checkpoint": "BirdNET+_V3.0_Global_12K_FP16_pruned.onnx",
         "labels": "BirdNET+_V3.0_Global_12K_Labels.csv",
@@ -175,15 +180,16 @@ class BirdNET_V3(SpectrogramClassifier):
         self, version="3.0", class_names="scientific_name", resample_type="soxr_hq"
     ):
         # download model checkpoint and class labels from Hugging Face Hub
-        import huggingface_hub
-
-        weights_path = huggingface_hub.hf_hub_download(
-            "sammlapp/BirdNET-v3.0",
-            "BirdNET+_V3.0_Global_12K_FP32.pt",
+        handles = BIRDNET_HF_HANDLES["3.0"]
+        weights_path = hf_download_cached(
+            handles["repo_id"],
+            handles["pt_checkpoint"],
+            revision=handles["revision"],
         )
-        classes_path = huggingface_hub.hf_hub_download(
-            "sammlapp/BirdNET-v3.0",
-            "BirdNET+_V3.0_Global_12K_Labels.csv",
+        classes_path = hf_download_cached(
+            handles["repo_id"],
+            handles["labels"],
+            revision=handles["revision"],
         )
         arch = torch.jit.load(weights_path, map_location="cpu")
         classes = pd.read_csv(classes_path)
@@ -271,7 +277,8 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
                 the checkpoint that the upstream `birdnet` package and BirdNET-Analyzer use.
                 Can also be a local path to a .tflite file, e.g. the FP16 model:
                 `huggingface_hub.hf_hub_download(BIRDNET_HF_HANDLES["2.4"]["repo_id"],
-                BIRDNET_HF_HANDLES["2.4"]["tflite_FP16_checkpoint"])`.
+                BIRDNET_HF_HANDLES["2.4"]["tflite_FP16_checkpoint"],
+                revision=BIRDNET_HF_HANDLES["2.4"]["revision"])`.
                 FP16 scores differ from FP32 by up to about 1 logit.
             label_path: default None downloads the BirdNET labels.txt from HuggingFace.
                 Can also be a local path to a .txt file
@@ -318,7 +325,6 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
         # only require dependencies if/when this class is used
         try:
             import ai_edge_litert.interpreter as tflite
-            import huggingface_hub
 
             resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
         except ModuleNotFoundError as exc:
@@ -334,17 +340,19 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
 
         # load class list and model from HuggingFace if not provided as local paths
         if label_path is None:
-            label_path = huggingface_hub.hf_hub_download(
+            label_path = hf_download_cached(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
                 filename=BIRDNET_HF_HANDLES[self.version]["labels"],
+                revision=BIRDNET_HF_HANDLES[self.version]["revision"],
             )
         else:  # assert local path exists
             label_path = Path(label_path).resolve()
             assert label_path.exists(), f"Label path {label_path} does not exist"
         if tflite_path is None:
-            tflite_path = huggingface_hub.hf_hub_download(
+            tflite_path = hf_download_cached(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
                 filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP32_checkpoint"],
+                revision=BIRDNET_HF_HANDLES[self.version]["revision"],
             )
         else:
             tflite_path = Path(tflite_path).resolve()
@@ -497,7 +505,6 @@ class BirdNETOccurrenceModel:
         # only require tensorflow if/when this class is used
         try:
             import ai_edge_litert.interpreter as tflite
-            import huggingface_hub
 
             resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
         except ModuleNotFoundError as exc:
@@ -515,9 +522,10 @@ class BirdNETOccurrenceModel:
 
         # load class list:
         if label_path is None:
-            label_path = huggingface_hub.hf_hub_download(
+            label_path = hf_download_cached(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
                 filename=BIRDNET_HF_HANDLES[self.version]["labels"],
+                revision=BIRDNET_HF_HANDLES[self.version]["revision"],
             )
         else:  # assert local path exists
             label_path = Path(label_path).resolve()
@@ -531,9 +539,10 @@ class BirdNETOccurrenceModel:
 
         # download model if URL, otherwise find it at local path:
         if checkpoint_path is None:
-            model_path = huggingface_hub.hf_hub_download(
+            model_path = hf_download_cached(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
                 filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP32_metamodel"],
+                revision=BIRDNET_HF_HANDLES[self.version]["revision"],
             )
         else:
             model_path = Path(checkpoint_path).resolve()

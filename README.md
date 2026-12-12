@@ -341,7 +341,7 @@ Associated preprint on BioRxiv: https://www.biorxiv.org/content/10.64898/2026.07
 Installation of required dependencies:
 
 ```
-pip install git+https://github.com/earthspecies/sound-event-detection
+pip install git+https://github.com/earthspecies/sound-event-detection.git@648ad5545f9d3f5b00b81cb248746c4c448180c2
 pip install bioacoustics-model-zoo[birdcode]  # adds resampy
 ```
 

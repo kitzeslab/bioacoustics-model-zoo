@@ -240,6 +240,23 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ### Fixed
 
+- **`YAMNet.predict()` dropped files that fail to load** instead of returning NaN
+  scores for them, since opensoundscape 0.13.5 drops invalid samples by default.
+  The dataloader now keeps them, so a failed file again gets one row of NaN.
+- **Models from the Hugging Face Hub no longer contact it once their files are
+  cached** (`BirdNET_V2`, `BirdNET_V3`, `BirdNETOccurrenceModel`, `BirdNETGeomodel`,
+  `BirdCODE`, `BirdMixIT`, `Perch2ONNX`, `Perch2LiteRT`, `BirdSetConvNeXT`,
+  `BirdSetEfficientNetB1`). Offline, they took about 20 extra seconds per file to load.
+  If a file is updated on the Hub, the cached copy is now used until it is deleted
+  from the cache. To keep updates predictable, `BirdNET_V3`, `BirdNETGeomodel`
+  and `BirdCODE` now load files from a pinned commit of their Hub repo (like
+  `BirdMixIT`), rather than the latest one; so do `BirdNET_V2`,
+  `BirdNETOccurrenceModel`, `Perch2ONNX`, `Perch2LiteRT` and the BirdSet models. A new
+  release of the zoo bumps the pins.
+  `BirdCODE(version=...)` still accepts another revision. Perch (v1) and YAMNet,
+  which use `kagglehub` with a versioned handle, already load offline once cached.
+- An interrupted download no longer leaves a partial file that is later used as if it
+  were complete (files downloaded from a URL, e.g. HawkEars).
 - **`BatDetect2.predict()` raised a `ValueError` if any clip had no detections**,
   such as a trailing clip of a few milliseconds. Such clips now score 0.
 - **`MultiSpeciesWhale` now classifies the center of each 5 s window, as upstream
