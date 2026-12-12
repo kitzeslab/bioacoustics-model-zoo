@@ -17,12 +17,28 @@ import pandas as pd
 
 @register_bmz_model
 class Nighthawk:
-    """
-    Nighthawk model for bird Nocturnal Flight Call detection
+    """Nighthawk model for bird Nocturnal Flight Call detection
 
-    NightHawk is currently inference-only, and does not support training, embedding, or fine-tuning.
+    NightHawk was developed by Ben van Doren and collaborators and is introduced in:
 
-    Exmple:
+    Van Doren, B. M., A. Farnsworth, K. Stone, D. M. Osterhaus, J. Drucker, and
+    G. Van Horn. 2023. Nighthawk: acoustic monitoring of nocturnal bird
+    migration in the Americas. bioRxiv. doi:10.1101/2023.05.22.541336.
+
+    It is maintained at the github page: https://github.com/bmvandoren/Nighthawk
+
+    This implementation of NightHawk is currently inference-only, and does not support training, embedding, or fine-tuning.
+
+    Args:
+        version (str): Version of the Nighthawk model to use (default: "v0.3.1")
+        cache_dir (str or Path, optional): Directory to cache downloaded model files
+        redownload_existing (bool): Whether to redownload existing files (default: False)
+
+    Methods:
+        predict(samples, clip_step=1, **kwargs): Perform inference on the given audio samples.
+        predict_dataloader(samples, **kwargs): Generate a dataloader for inference.
+
+    Example:
     ```python
     from bioacoustics_model_zoo import Nighthawk
     model = Nighthawk()
@@ -47,6 +63,7 @@ class Nighthawk:
             model_version=version,
             cache_dir=cache_dir,
             redownload_existing=redownload_existing,
+            ref=version,  # git tag
         )
 
         # download taxonomy / class lists
@@ -58,6 +75,8 @@ class Nighthawk:
                 filename=None,
                 model_name="nighthawk",
                 model_version=version,
+                cache_dir=cache_dir,
+                redownload_existing=redownload_existing,
             )
             self.classes[file_name] = pd.read_csv(local_file, header=None).values[:, 0]
 
@@ -66,6 +85,8 @@ class Nighthawk:
             model_name="nighthawk",
             filename=None,
             model_version=version,
+            cache_dir=cache_dir,
+            redownload_existing=redownload_existing,
         )
         self.species_to_groups = pd.read_csv(sp_group_table)
 
@@ -119,8 +140,8 @@ class Nighthawk:
             "species": predictions[3],
         }
 
-    def predict(self, samples, progress_bar=True, **kwargs):
-        dataloader = self.predict_dataloader(samples, **kwargs)
+    def predict(self, samples, progress_bar=True, clip_step=0.2, **kwargs):
+        dataloader = self.predict_dataloader(samples, clip_step=clip_step, **kwargs)
         preds = self(dataloader, progress_bar=progress_bar)
         # create dataframes
         results = {}

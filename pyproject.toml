@@ -24,6 +24,7 @@ dependencies = [
     "opensoundscape~=0.13.2",
     "huggingface-hub>=0.33.4",
     "packaging>=20.0",
+    "pygithub>=2.11.0",
 ]
 
 [project.urls]

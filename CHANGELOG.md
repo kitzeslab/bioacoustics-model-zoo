@@ -240,6 +240,23 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ### Fixed
 
+- **`Nighthawk` now applies its download arguments to all of its files.** `version`
+  now selects the git tag of the weights, which used to come from upstream's default
+  branch whatever the version (the weights for the default, v0.3.1, are the same).
+  `cache_dir` and `redownload_existing` now also apply to the class lists, instead of
+  only to the weights.
+- **`Nighthawk` can now be loaded offline once its files are cached.** Every
+  `Nighthawk()` called the GitHub API to list the weights' files, so it failed without
+  internet and could hit GitHub's limit of 60 calls per hour. A cache from an earlier
+  version needs one more online load, which doesn't download the weights again.
+- **Models from the Hugging Face Hub no longer contact it once their files are
+  cached** (`BirdNET_V2`, `BirdNET_V3`, `BirdNETOccurrenceModel`, `BirdNETGeomodel`,
+  `BirdMixIT`, `Perch2ONNX`, `Perch2LiteRT`, `BirdSetConvNeXT`,
+  `BirdSetEfficientNetB1`). Offline, they took about 20 extra seconds per file to load.
+  If a file is updated on the Hub, the cached copy is now used until it is deleted
+  from the cache. `BirdCODE` still checks the Hub for a newer version.
+- An interrupted download no longer leaves a partial file that is later used as if it
+  were complete (files downloaded from a URL, e.g. HawkEars and Nighthawk).
 - **`BatDetect2.predict()` raised a `ValueError` if any clip had no detections**,
   such as a trailing clip of a few milliseconds. Such clips now score 0.
 - **`MultiSpeciesWhale` now classifies the center of each 5 s window, as upstream

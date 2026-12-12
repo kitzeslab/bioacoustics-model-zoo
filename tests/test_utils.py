@@ -7,6 +7,7 @@ import pytest
 import tempfile
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 from bioacoustics_model_zoo import utils
 
@@ -174,6 +175,158 @@ class TestUtilsModule:
         # Verify class exists and can be imported
         assert hasattr(utils, "AudioSampleArrayDataloader")
         assert utils.AudioSampleArrayDataloader is not None
+
+
+class _FakeRepo:
+    """Stands in for a PyGithub repo containing model/a.pb and model/variables/b.data"""
+
+    def __init__(self):
+        self.calls = []  # (path, kwargs) of each get_contents call
+
+    def get_contents(self, path, **kwargs):
+        self.calls.append((path, kwargs))
+        ref = kwargs.get("ref", "main")
+
+        def item(name, type_):
+            return SimpleNamespace(
+                name=name,
+                path=f"{path}/{name}",
+                type=type_,
+                download_url=f"https://example.com/{ref}/{path}/{name}",
+            )
+
+        if path == "model":
+            return [item("a.pb", "file"), item("variables", "dir")]
+        return [item("b.data", "file")]
+
+
+class TestDownloadSubfolder:
+    @pytest.fixture
+    def github(self, monkeypatch):
+        """Replace GitHub access with a fake repo; record the urls downloaded"""
+        repo, urls = _FakeRepo(), []
+        monkeypatch.setattr(
+            utils, "Github", lambda *a: SimpleNamespace(get_repo=lambda name: repo)
+        )
+
+        def fake_download(url, save_dir, **kwargs):
+            urls.append(url)
+            path = Path(save_dir) / url.split("/")[-1]
+            path.write_text("content")
+            return path
+
+        monkeypatch.setattr(utils, "download_file", fake_download)
+        return repo, urls
+
+    @pytest.mark.parametrize("ref", ["v1.2.3", None])
+    def test_ref(self, github, tmp_path, ref):
+        """ref is used for the folder and its subfolders; None: default branch"""
+        repo, urls = github
+        utils.download_subfolder("a/b", "model", tmp_path, verbose=False, ref=ref)
+        kwargs = {} if ref is None else {"ref": ref}
+        assert repo.calls == [("model", kwargs), ("model/variables", kwargs)]
+        branch = ref or "main"
+        assert urls == [
+            f"https://example.com/{branch}/model/a.pb",
+            f"https://example.com/{branch}/model/variables/b.data",
+        ]
+
+    def test_cached_subfolder_passes_ref(self, github, tmp_path):
+        repo, _ = github
+        path = utils.download_cached_subfolder(
+            "a/b",
+            "model",
+            model_name="m",
+            model_version="v1",
+            cache_dir=tmp_path,
+            ref="v1.2.3",
+        )
+        assert path.is_relative_to(tmp_path)
+        assert all(kwargs == {"ref": "v1.2.3"} for _, kwargs in repo.calls)
+
+    @staticmethod
+    def _cached(tmp_path, **kwargs):
+        return utils.download_cached_subfolder(
+            "a/b", "model", model_name="m", cache_dir=tmp_path, **kwargs
+        )
+
+    def test_cached_subfolder_is_loaded_offline(self, github, tmp_path, monkeypatch):
+        path = self._cached(tmp_path)
+
+        def no_internet(*args):
+            raise ConnectionError("offline")
+
+        monkeypatch.setattr(utils, "Github", no_internet)
+        assert self._cached(tmp_path) == path
+        # explicitly requested re-download does need internet
+        with pytest.raises(ConnectionError):
+            self._cached(tmp_path, redownload_existing=True)
+
+    def test_cached_subfolder_missing_file_is_downloaded(self, github, tmp_path):
+        repo, _ = github
+        path = self._cached(tmp_path)
+        (path / "variables" / "b.data").unlink()
+        repo.calls.clear()
+        self._cached(tmp_path)
+        assert repo.calls
+        assert (path / "variables" / "b.data").exists()
+
+    def test_interrupted_subfolder_is_not_cached(self, github, tmp_path, monkeypatch):
+        """a download that fails partway must be resumed by the next call"""
+        repo, _ = github
+        fake_download = utils.download_file
+
+        def fail_on_second_file(url, **kwargs):
+            if url.endswith("b.data"):
+                raise ConnectionError("interrupted")
+            return fake_download(url, **kwargs)
+
+        with monkeypatch.context() as m:
+            m.setattr(utils, "download_file", fail_on_second_file)
+            with pytest.raises(ConnectionError):
+                self._cached(tmp_path)
+        path = self._cached(tmp_path)
+        assert (path / "variables" / "b.data").exists()
+
+
+class TestHuggingFaceCached:
+    def test_cached_file_does_not_use_internet(self, monkeypatch):
+        calls = []
+
+        def fake_download(**kwargs):
+            calls.append(kwargs)
+            return "path"
+
+        monkeypatch.setattr("huggingface_hub.hf_hub_download", fake_download)
+        assert utils.hf_download_cached("a/b", "c.pt", revision="r") == "path"
+        assert len(calls) == 1
+        assert calls[0]["local_files_only"] is True
+        assert calls[0]["revision"] == "r"
+
+    def test_uncached_file_is_downloaded(self, monkeypatch):
+        from huggingface_hub.errors import LocalEntryNotFoundError
+
+        def fake_download(local_files_only=False, **kwargs):
+            if local_files_only:
+                raise LocalEntryNotFoundError("not cached")
+            return "downloaded"
+
+        monkeypatch.setattr("huggingface_hub.hf_hub_download", fake_download)
+        assert utils.hf_download_cached("a/b", "c.pt") == "downloaded"
+
+    def test_from_pretrained_cached(self):
+        class FakeModel:
+            cached = True
+
+            @classmethod
+            def from_pretrained(cls, repo_id, local_files_only=False, **kwargs):
+                if local_files_only and not cls.cached:
+                    raise OSError("not cached")
+                return "cache" if local_files_only else "internet"
+
+        assert utils.from_pretrained_cached(FakeModel, "a/b") == "cache"
+        FakeModel.cached = False
+        assert utils.from_pretrained_cached(FakeModel, "a/b") == "internet"
 
 
 class TestCenteredAudioTrim:

@@ -11,7 +11,11 @@ Example:
 import numpy as np
 import pandas as pd
 
-from bioacoustics_model_zoo.utils import register_bmz_model, require
+from bioacoustics_model_zoo.utils import (
+    hf_download_cached,
+    register_bmz_model,
+    require,
+)
 
 GEOMODEL_REPO_ID = "sammlapp/BirdNET_GeoModel"
 
@@ -114,15 +118,11 @@ class BirdNETGeomodel:
             )
 
         if checkpoint_path is None or label_path is None:
-            import huggingface_hub
-
             files = GEOMODEL_HF_FILES[self.version]
             if label_path is None:
-                label_path = huggingface_hub.hf_hub_download(
-                    GEOMODEL_REPO_ID, files["labels"]
-                )
+                label_path = hf_download_cached(GEOMODEL_REPO_ID, files["labels"])
             if checkpoint_path is None:
-                checkpoint_path = huggingface_hub.hf_hub_download(
+                checkpoint_path = hf_download_cached(
                     GEOMODEL_REPO_ID, files["checkpoint"]
                 )
         checkpoint_path = str(checkpoint_path)

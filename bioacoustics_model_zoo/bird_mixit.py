@@ -25,7 +25,11 @@ import torch.nn.functional as F
 from torch import nn
 from opensoundscape.audio import Audio
 
-from bioacoustics_model_zoo.utils import register_bmz_model, require
+from bioacoustics_model_zoo.utils import (
+    hf_download_cached,
+    register_bmz_model,
+    require,
+)
 
 # weights: https://huggingface.co/matijama/bird-mixit-pytorch, pinned to a revision
 # whose outputs were checked against the TF SeparationModel
@@ -290,13 +294,11 @@ class BirdMixIT:
             raise ValueError(
                 f"num_sources must be one of {sorted(WEIGHT_FILES)}, got {num_sources}"
             )
-        import huggingface_hub
-
         load_file = require(
             "safetensors.torch", "pip install safetensors", needed_by="BirdMixIT"
         ).load_file
 
-        weights_path = huggingface_hub.hf_hub_download(
+        weights_path = hf_download_cached(
             HF_REPO_ID, WEIGHT_FILES[num_sources], revision=HF_REVISION
         )
         self.num_sources = num_sources

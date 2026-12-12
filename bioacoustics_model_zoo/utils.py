@@ -6,6 +6,7 @@ from pathlib import Path
 import torch
 import hashlib
 import importlib
+import json
 
 BMZ_MODEL_LIST = []
 
@@ -135,8 +136,12 @@ def download_file(url, save_dir=".", verbose=False, redownload_existing=False):
     response = requests.get(url)  # , headers=headers)
 
     if response.status_code == 200:
-        with open(save_path, "wb") as f:
+        # write to a temporary name, then rename: an interrupted write must not leave
+        # a partial file that later calls would treat as already downloaded
+        partial_path = save_path.with_name(save_path.name + ".partial")
+        with open(partial_path, "wb") as f:
             f.write(response.content)
+        os.replace(partial_path, save_path)
         if verbose:
             print(f"Downloaded completed: {Path(url).name}")
     else:
@@ -247,6 +252,57 @@ def download_cached_file(
     return Path(downloaded_path)
 
 
+def hf_download_cached(repo_id, filename, **kwargs):
+    """Get the local path of a Hugging Face Hub file, downloading it only if not cached
+
+    `huggingface_hub.hf_hub_download` contacts the Hub even when the file is cached.
+    Without an internet connection it retries for about 20 seconds per file before
+    using the cached copy. This function checks the cache first and, if the file is
+    there, does not use the internet.
+
+    A cached file is used even if the Hub has a newer revision of it. To get the newer
+    one, delete the file from the Hugging Face cache or pass `revision`.
+
+    Args:
+        repo_id (str): e.g., "owner/repo"
+        filename (str): path of the file within the repo
+        **kwargs: other arguments to hf_hub_download, e.g. revision
+
+    Returns:
+        str: path to the cached file
+    """
+    import huggingface_hub
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        return huggingface_hub.hf_hub_download(
+            repo_id=repo_id, filename=filename, local_files_only=True, **kwargs
+        )
+    except LocalEntryNotFoundError:
+        return huggingface_hub.hf_hub_download(
+            repo_id=repo_id, filename=filename, **kwargs
+        )
+
+
+def from_pretrained_cached(model_cls, repo_id, **kwargs):
+    """Load a `transformers` model, using the internet only if it is not cached
+
+    Like `hf_download_cached`, uses a cached model even if the Hub has a newer one.
+
+    Args:
+        model_cls: class with a transformers-style `from_pretrained` method
+        repo_id (str): e.g., "owner/repo"
+        **kwargs: other arguments to from_pretrained
+
+    Returns:
+        the model
+    """
+    try:
+        return model_cls.from_pretrained(repo_id, local_files_only=True, **kwargs)
+    except OSError:  # transformers raises OSError if a file is not in the cache
+        return model_cls.from_pretrained(repo_id, **kwargs)
+
+
 from github import Github
 import os
 
@@ -258,6 +314,7 @@ def download_subfolder(
     token=None,
     verbose=True,
     redownload_existing=False,
+    ref=None,
 ):
     """
     Download a subfolder from a GitHub repo using PyGithub and a custom download_file helper.
@@ -270,13 +327,22 @@ def download_subfolder(
         token (str, optional): GitHub personal access token
         verbose (bool): print progress
         redownload_existing (bool): force re-download even if file exists
+        ref (str, optional): git tag, branch, or commit SHA to download from
+            - if None (default), uses the latest commit of the repo's default branch
+
+    Returns:
+        list of Path: local paths of all files in the subfolder
     """
+    local_files = []
     g = Github(token) if token else Github()
     repo = g.get_repo(repo_full_name)
 
     def _download_dir_contents(path, local_path):
         os.makedirs(local_path, exist_ok=True)
-        contents = repo.get_contents(path)
+        # each item's download_url points to the same ref
+        contents = (
+            repo.get_contents(path) if ref is None else repo.get_contents(path, ref=ref)
+        )
 
         for content in contents:
             if content.type == "dir":
@@ -294,10 +360,12 @@ def download_subfolder(
                     verbose=verbose,
                     redownload_existing=redownload_existing,
                 )
+                local_files.append(Path(downloaded_path))
                 if verbose:
                     print(f"Downloaded {content.path}")
 
     _download_dir_contents(subfolder_path, local_dir)
+    return local_files
 
 
 def download_cached_subfolder(
@@ -308,8 +376,13 @@ def download_cached_subfolder(
     cache_dir=None,
     verbose=False,
     redownload_existing=False,
+    ref=None,
 ):
     """Download a subfolder of github repo to cache directory if not already cached.
+
+    After a complete download, the list of files is saved next to the subfolder, as
+    `.{subfolder name}_files.json`. Later calls use the cached files, without any
+    internet access, if every file on that list exists.
 
     Args:
         repo_full_name (str): e.g., "owner/repo"
@@ -323,6 +396,11 @@ def download_cached_subfolder(
         cache_dir (str or Path, optional): Override cache directory
         verbose (bool): Print download messages
         redownload_existing (bool): Re-download even if file exists
+        ref (str, optional): git tag, branch, or commit SHA to download from
+            - if None (default), uses the latest commit of the repo's default branch
+            - note: `ref` is not part of the cache path, so when changing it, also
+            change `model_version` or use redownload_existing=True. Otherwise
+            files already in the cache are used
 
     Returns:
         Path: Path to the cached file
@@ -334,16 +412,40 @@ def download_cached_subfolder(
         model_name, model_version=model_version, cache_dir=cache_dir
     )
     save_path = Path(model_cache_dir) / Path(subfolder_path).name
+    # list of the subfolder's files, only written once all of them are downloaded
+    file_list_path = Path(model_cache_dir) / f".{save_path.name}_files.json"
+    if not redownload_existing and _all_files_exist(file_list_path, save_path):
+        if verbose:
+            print(f"Folder {subfolder_path} found in cache at {save_path}")
+        return save_path
+
     os.makedirs(save_path, exist_ok=True)
-    download_subfolder(
+    local_files = download_subfolder(
         repo_full_name=repo_full_name,
         subfolder_path=subfolder_path,
         local_dir=str(save_path),
         verbose=verbose,
         redownload_existing=redownload_existing,
+        ref=ref,
     )
+    relative_paths = [f.relative_to(save_path).as_posix() for f in local_files]
+    file_list_path.write_text(json.dumps(relative_paths))
 
     return save_path
+
+
+def _all_files_exist(file_list_path, folder):
+    """True if every file listed in a json file exists in the folder
+
+    False if the list is missing, unreadable or empty
+    """
+    try:
+        relative_paths = json.loads(Path(file_list_path).read_text())
+    except (OSError, ValueError):
+        return False
+    return len(relative_paths) > 0 and all(
+        (Path(folder) / p).is_file() for p in relative_paths
+    )
 
 
 def collate_to_np_array(audio_samples):

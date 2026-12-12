@@ -11,6 +11,7 @@ from bioacoustics_model_zoo.tensorflow_wrapper import (
     TensorFlowModelWithPytorchClassifier,
 )
 from bioacoustics_model_zoo.utils import (
+    hf_download_cached,
     AudioSampleArrayDataloader,
     CenteredAudioTrim,
     perch_normalize,
@@ -83,7 +84,6 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
         try:
             from ai_edge_litert import interpreter
             from ai_edge_litert.interpreter import Interpreter
-            import huggingface_hub
 
             # resolver = tflite.OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES
         except ModuleNotFoundError as exc:
@@ -103,7 +103,7 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
         )
 
         # download the model from HuggingFace or load from cache
-        model_path = huggingface_hub.hf_hub_download(
+        model_path = hf_download_cached(
             repo_id="justinchuby/Perch-onnx", filename="perch_v2.tflite"
         )
 

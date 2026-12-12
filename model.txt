@@ -1,0 +1,796 @@
+EfficientNet(
+  (conv_stem): Conv2d(1, 16, kernel_size=(3, 3), stride=(2, 2), padding=(1, 1), bias=False)
+  (bn1): BatchNormAct2d(
+    16, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+    (drop): Identity()
+    (act): SiLU(inplace=True)
+  )
+  (blocks): Sequential(
+    (0): Sequential(
+      (0): ConvBnAct(
+        (conv): Conv2d(16, 16, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          16, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (drop_path): Identity()
+      )
+      (1): ConvBnAct(
+        (conv): Conv2d(16, 16, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          16, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (drop_path): Identity()
+      )
+    )
+    (1): Sequential(
+      (0): EdgeResidual(
+        (conv_exp): Conv2d(16, 64, kernel_size=(3, 3), stride=(2, 2), padding=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          64, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): Identity()
+        (conv_pwl): Conv2d(64, 32, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn2): BatchNormAct2d(
+          32, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (1): EdgeResidual(
+        (conv_exp): Conv2d(32, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          128, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): Identity()
+        (conv_pwl): Conv2d(128, 32, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn2): BatchNormAct2d(
+          32, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (2): EdgeResidual(
+        (conv_exp): Conv2d(32, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          128, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): Identity()
+        (conv_pwl): Conv2d(128, 32, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn2): BatchNormAct2d(
+          32, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+    )
+    (2): Sequential(
+      (0): EdgeResidual(
+        (conv_exp): Conv2d(32, 128, kernel_size=(3, 3), stride=(2, 2), padding=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          128, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): Identity()
+        (conv_pwl): Conv2d(128, 40, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn2): BatchNormAct2d(
+          40, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (1): EdgeResidual(
+        (conv_exp): Conv2d(40, 160, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          160, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): Identity()
+        (conv_pwl): Conv2d(160, 40, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn2): BatchNormAct2d(
+          40, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (2): EdgeResidual(
+        (conv_exp): Conv2d(40, 160, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          160, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): Identity()
+        (conv_pwl): Conv2d(160, 40, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn2): BatchNormAct2d(
+          40, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+    )
+    (3): Sequential(
+      (0): InvertedResidual(
+        (conv_pw): Conv2d(40, 160, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          160, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(160, 160, kernel_size=(3, 3), stride=(2, 2), padding=(1, 1), groups=160, bias=False)
+        (bn2): BatchNormAct2d(
+          160, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(160, 10, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(10, 160, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(160, 80, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          80, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (1): InvertedResidual(
+        (conv_pw): Conv2d(80, 320, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          320, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(320, 320, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=320, bias=False)
+        (bn2): BatchNormAct2d(
+          320, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(320, 20, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(20, 320, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(320, 80, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          80, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (2): InvertedResidual(
+        (conv_pw): Conv2d(80, 320, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          320, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(320, 320, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=320, bias=False)
+        (bn2): BatchNormAct2d(
+          320, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(320, 20, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(20, 320, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(320, 80, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          80, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (3): InvertedResidual(
+        (conv_pw): Conv2d(80, 320, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          320, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(320, 320, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=320, bias=False)
+        (bn2): BatchNormAct2d(
+          320, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(320, 20, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(20, 320, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(320, 80, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          80, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (4): InvertedResidual(
+        (conv_pw): Conv2d(80, 320, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          320, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(320, 320, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=320, bias=False)
+        (bn2): BatchNormAct2d(
+          320, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(320, 20, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(20, 320, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(320, 80, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          80, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+    )
+    (4): Sequential(
+      (0): InvertedResidual(
+        (conv_pw): Conv2d(80, 480, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          480, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(480, 480, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=480, bias=False)
+        (bn2): BatchNormAct2d(
+          480, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(480, 20, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(20, 480, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(480, 96, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          96, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (1): InvertedResidual(
+        (conv_pw): Conv2d(96, 576, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(576, 576, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=576, bias=False)
+        (bn2): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(576, 24, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(24, 576, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(576, 96, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          96, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (2): InvertedResidual(
+        (conv_pw): Conv2d(96, 576, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(576, 576, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=576, bias=False)
+        (bn2): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(576, 24, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(24, 576, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(576, 96, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          96, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (3): InvertedResidual(
+        (conv_pw): Conv2d(96, 576, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(576, 576, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=576, bias=False)
+        (bn2): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(576, 24, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(24, 576, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(576, 96, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          96, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (4): InvertedResidual(
+        (conv_pw): Conv2d(96, 576, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(576, 576, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=576, bias=False)
+        (bn2): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(576, 24, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(24, 576, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(576, 96, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          96, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (5): InvertedResidual(
+        (conv_pw): Conv2d(96, 576, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(576, 576, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=576, bias=False)
+        (bn2): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(576, 24, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(24, 576, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(576, 96, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          96, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (6): InvertedResidual(
+        (conv_pw): Conv2d(96, 576, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(576, 576, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=576, bias=False)
+        (bn2): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(576, 24, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(24, 576, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(576, 96, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          96, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+    )
+    (5): Sequential(
+      (0): InvertedResidual(
+        (conv_pw): Conv2d(96, 576, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(576, 576, kernel_size=(3, 3), stride=(2, 2), padding=(1, 1), groups=576, bias=False)
+        (bn2): BatchNormAct2d(
+          576, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(576, 24, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(24, 576, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(576, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (1): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (2): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (3): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (4): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (5): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (6): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (7): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (8): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (9): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+      (10): InvertedResidual(
+        (conv_pw): Conv2d(152, 912, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn1): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (conv_dw): Conv2d(912, 912, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), groups=912, bias=False)
+        (bn2): BatchNormAct2d(
+          912, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): SiLU(inplace=True)
+        )
+        (aa): Identity()
+        (se): SqueezeExcite(
+          (conv_reduce): Conv2d(912, 38, kernel_size=(1, 1), stride=(1, 1))
+          (act1): SiLU(inplace=True)
+          (conv_expand): Conv2d(38, 912, kernel_size=(1, 1), stride=(1, 1))
+          (gate): Sigmoid()
+        )
+        (conv_pwl): Conv2d(912, 152, kernel_size=(1, 1), stride=(1, 1), bias=False)
+        (bn3): BatchNormAct2d(
+          152, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+          (drop): Identity()
+          (act): Identity()
+        )
+        (drop_path): Identity()
+      )
+    )
+  )
+  (conv_head): Conv2d(152, 768, kernel_size=(1, 1), stride=(1, 1), bias=False)
+  (bn2): BatchNormAct2d(
+    768, eps=1e-05, momentum=0.1, affine=True, track_running_stats=True
+    (drop): Identity()
+    (act): SiLU(inplace=True)
+  )
+  (global_pool): SelectAdaptivePool2d(pool_type=avg, flatten=Flatten(start_dim=1, end_dim=-1))
+  (classifier): Linear(in_features=768, out_features=326, bias=True)
+)

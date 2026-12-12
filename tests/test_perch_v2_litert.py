@@ -92,7 +92,9 @@ class TestPerch2LiteRT:
             model = Perch2LiteRT(num_tflite_threads=2)
 
         mock_download.assert_called_once_with(
-            repo_id="justinchuby/Perch-onnx", filename="perch_v2.tflite"
+            repo_id="justinchuby/Perch-onnx",
+            filename="perch_v2.tflite",
+            local_files_only=True,
         )
         mock_interpreter_cls.assert_called_once_with(
             model_path=str(fake_model_file),
