@@ -23,7 +23,10 @@ jobs:
       - name: Install the package with all optional dependencies
         run: uv sync --group dev --extra all
 
+      # sound-event-detection requires python>=3.12, which the zoo itself does not;
+      # the BirdCODE tests are skipped on older versions
       - name: Install sound-event-detection (BirdCODE; only on GitHub), pinned as in the README
+        if: matrix.python-version != '3.11'
         run: uv pip install "git+https://github.com/earthspecies/sound-event-detection.git@648ad5545f9d3f5b00b81cb248746c4c448180c2"
 
       - name: Check formatting
