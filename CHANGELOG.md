@@ -240,6 +240,9 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ### Fixed
 
+- **`YAMNet.predict()` dropped files that fail to load** instead of returning NaN
+  scores for them, since opensoundscape 0.13.5 drops invalid samples by default.
+  The dataloader now keeps them, so a failed file again gets one row of NaN.
 - **Models from the Hugging Face Hub no longer contact it once their files are
   cached** (`BirdNET_V2`, `BirdNET_V3`, `BirdNETOccurrenceModel`, `BirdNETGeomodel`,
   `BirdCODE`, `BirdMixIT`, `Perch2ONNX`, `Perch2LiteRT`, `BirdSetConvNeXT`,

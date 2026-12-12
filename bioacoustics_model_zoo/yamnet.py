@@ -55,6 +55,9 @@ class YAMNetDataloader(SafeAudioDataloader):
         # "remainder" mode even if we get less than sample_duration, eg 60 sec
         kwargs.update({"final_clip": "remainder"})
         kwargs.update({"collate_fn": opensoundscape.utils.identity})
+        # keep samples that fail to load (with .data=None), rather than dropping them,
+        # so that __call__ can return NaN scores for them
+        kwargs.update({"keep_invalid_samples": True})
 
         # samples with clip start and end times are not split into pieces
         has_clip_times = isinstance(samples, CategoricalLabels) or (
@@ -229,9 +232,9 @@ class YAMNet(TensorFlowModelWithPytorchClassifier):
 
         for i, batch in enumerate(tqdm(dataloader, disable=not progress_bar)):
             sample = batch[0]
-            if getattr(sample, "is_alternative", False):
-                # failed to load, and was replaced by a placeholder which has the first
-                # sample's file and start time: look up the original (not shuffled)
+            if sample.data is None:
+                # failed to load: look up the file and start time of the sample (the
+                # dataloader is not shuffled)
                 file, start, _ = dataloader.dataset.dataset.label_df.index[i]
                 logits.append(
                     np.full((1, len(self._original_classes)), np.nan, "float32")
