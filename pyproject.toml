@@ -1,6 +1,6 @@
 [project]
 name = "bioacoustics-model-zoo"
-version = "0.14.1"
+version = "0.14.2"
 description = "Public repository of machine learning models for bioacoustics, with OpenSoundscape integration"
 authors = [{ name = "sammlapp", email = "sammlapp@gmail.com" }]
 readme = "README.md"
