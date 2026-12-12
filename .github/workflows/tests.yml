@@ -1,0 +1,36 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+
+      - name: Install the package with all optional dependencies
+        run: uv sync --group dev --extra all
+
+      - name: Install sound-event-detection (BirdCODE; only on GitHub), pinned as in the README
+        run: uv pip install "git+https://github.com/earthspecies/sound-event-detection.git@648ad5545f9d3f5b00b81cb248746c4c448180c2"
+
+      - name: Check formatting
+        run: uv run black --check .
+
+      # full suite, including tests marked slow
+      - name: Run all tests
+        run: uv run pytest -v
