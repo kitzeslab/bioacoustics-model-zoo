@@ -1,3 +1,4 @@
+import os
 import requests
 from opensoundscape.ml.dataloaders import SafeAudioDataloader
 from opensoundscape.preprocess.actions import AudioTrim, register_action_cls
@@ -135,8 +136,12 @@ def download_file(url, save_dir=".", verbose=False, redownload_existing=False):
     response = requests.get(url)  # , headers=headers)
 
     if response.status_code == 200:
-        with open(save_path, "wb") as f:
+        # write to a temporary name, then rename: an interrupted write must not leave
+        # a partial file that later calls would treat as already downloaded
+        partial_path = save_path.with_name(save_path.name + ".partial")
+        with open(partial_path, "wb") as f:
             f.write(response.content)
+        os.replace(partial_path, save_path)
         if verbose:
             print(f"Downloaded completed: {Path(url).name}")
     else:
@@ -245,6 +250,81 @@ def download_cached_file(
     )
 
     return Path(downloaded_path)
+
+
+def hf_download_cached(repo_id, filename, **kwargs):
+    """Get the local path of a Hugging Face Hub file, downloading it only if not cached
+
+    `huggingface_hub.hf_hub_download` contacts the Hub even when the file is cached.
+    Without an internet connection it retries for about 20 seconds per file before
+    using the cached copy. This function checks the cache first and, if the file is
+    there, does not use the internet.
+
+    A cached file is used even if the Hub has a newer revision of it. To get the newer
+    one, delete the file from the Hugging Face cache or pass `revision`.
+
+    Args:
+        repo_id (str): e.g., "owner/repo"
+        filename (str): path of the file within the repo
+        **kwargs: other arguments to hf_hub_download, e.g. revision
+
+    Returns:
+        str: path to the cached file
+    """
+    import huggingface_hub
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        return huggingface_hub.hf_hub_download(
+            repo_id=repo_id, filename=filename, local_files_only=True, **kwargs
+        )
+    except LocalEntryNotFoundError:
+        return huggingface_hub.hf_hub_download(
+            repo_id=repo_id, filename=filename, **kwargs
+        )
+
+
+def hf_snapshot_cached(repo_id, **kwargs):
+    """Get the local path of a Hugging Face Hub repo snapshot, downloading it only if
+    not cached
+
+    Like `hf_download_cached`, but for `huggingface_hub.snapshot_download`.
+
+    Args:
+        repo_id (str): e.g., "owner/repo"
+        **kwargs: other arguments to snapshot_download, e.g. revision
+
+    Returns:
+        str: path to the cached snapshot folder
+    """
+    import huggingface_hub
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        return huggingface_hub.snapshot_download(
+            repo_id=repo_id, local_files_only=True, **kwargs
+        )
+    except LocalEntryNotFoundError:
+        return huggingface_hub.snapshot_download(repo_id=repo_id, **kwargs)
+
+
+def from_pretrained_cached(model_cls, repo_id, **kwargs):
+    """Load a `transformers` model, using the internet only if it is not cached
+
+    Like `hf_download_cached`, uses a cached model even if the Hub has a newer one.
+
+    Args:
+        model_cls: class with a transformers-style `from_pretrained` method
+        repo_id (str): e.g., "owner/repo"
+        **kwargs: other arguments to from_pretrained
+
+    Returns:
+        the model
+    """
+    try:
+        return model_cls.from_pretrained(repo_id, local_files_only=True, **kwargs)
+    except OSError:  # transformers raises OSError if a file is not in the cache
+        return model_cls.from_pretrained(repo_id, **kwargs)
 
 
 def collate_to_np_array(audio_samples):

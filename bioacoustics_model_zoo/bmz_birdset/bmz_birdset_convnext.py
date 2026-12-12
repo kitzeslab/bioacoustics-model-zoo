@@ -7,7 +7,11 @@ from opensoundscape.preprocess.preprocessors import register_preprocessor_cls
 from opensoundscape.preprocess.preprocessors import preprocessor_from_dict
 
 from bioacoustics_model_zoo.bmz_birdset.birdset_preprocessing import BirdsetPreprocessor
-from bioacoustics_model_zoo.utils import register_bmz_model, require
+from bioacoustics_model_zoo.utils import (
+    from_pretrained_cached,
+    register_bmz_model,
+    require,
+)
 from bioacoustics_model_zoo.cache import get_model_cache_dir
 
 
@@ -126,7 +130,8 @@ class BirdSetConvNeXT(SpectrogramClassifier):
         # Get cache directory for BirdSet models
         hf_cache_dir = str(get_model_cache_dir("birdset_convnext", cache_dir))
 
-        model = _convnext_logits_cls().from_pretrained(
+        model = from_pretrained_cached(
+            _convnext_logits_cls(),
             "DBD-research-group/ConvNeXT-Base-BirdSet-XCL",
             cache_dir=hf_cache_dir,
             ignore_mismatched_sizes=True,

@@ -1,3 +1,4 @@
+from pathlib import Path
 from tqdm.autonotebook import tqdm
 import pandas as pd
 import numpy as np
@@ -5,7 +6,13 @@ import torch
 from opensoundscape.ml.cnn import SpectrogramClassifier, register_model_cls
 from opensoundscape.preprocess.preprocessors import AudioAugmentationPreprocessor
 
-from bioacoustics_model_zoo.utils import register_bmz_model, require
+from bioacoustics_model_zoo.utils import (
+    hf_snapshot_cached,
+    register_bmz_model,
+    require,
+)
+
+BIRDCODE_HF_REPO_ID = "EarthSpeciesProject/sed-birdcode"
 
 
 @register_bmz_model
@@ -29,9 +36,10 @@ class BirdCODE(SpectrogramClassifier):
         Also requires `resampy` (`pip install bioacoustics-model-zoo[birdcode]`).
 
         Args:
-            version: str, optional, git revision to load. If None, loads the latest version.
-                - Note: as of August 2026, there are no available pinned versions, only 'main'
-                pointing to latest version
+            version: str, optional, git revision (commit hash, branch or tag) of the
+                Hugging Face repo to load. If None, loads the default branch.
+                Files are loaded from the Hugging Face cache without using the
+                internet once they have been downloaded.
             device: str, optional, device to run the model on. One of 'cpu' or 'cuda' ('mps'
                 implementation is currently broken).
             class_names: str, optional, which class names to use for the output.
@@ -51,9 +59,17 @@ class BirdCODE(SpectrogramClassifier):
             "pip install git+https://github.com/earthspecies/sound-event-detection.git",
             needed_by="BirdCODE",
         )
+        # same as FrameDetector.from_hf_hub, but does not use the internet if the files
+        # are already cached
+        snapshot_dir = Path(
+            hf_snapshot_cached(
+                BIRDCODE_HF_REPO_ID,
+                revision=version,
+            )
+        )
         network = (
-            sed_models.FrameDetector.from_hf_hub(
-                "EarthSpeciesProject/sed-birdcode", revision=version
+            sed_models.FrameDetector.from_checkpoint_dir(
+                snapshot_dir / "checkpoint", snapshot_dir / "config.json"
             )
             .eval()
             .to(device)

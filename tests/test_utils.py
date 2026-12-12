@@ -176,6 +176,90 @@ class TestUtilsModule:
         assert utils.AudioSampleArrayDataloader is not None
 
 
+class TestHuggingFaceCached:
+    @pytest.mark.parametrize(
+        "func_name, hub_name, args",
+        [
+            ("hf_download_cached", "hf_hub_download", ("a/b", "c.pt")),
+            ("hf_snapshot_cached", "snapshot_download", ("a/b",)),
+        ],
+    )
+    def test_cache_first_then_internet(self, monkeypatch, func_name, hub_name, args):
+        from huggingface_hub.errors import LocalEntryNotFoundError
+
+        func = getattr(utils, func_name)
+        cached, calls = True, []
+
+        def fake_hub(local_files_only=False, **kwargs):
+            calls.append((local_files_only, kwargs))
+            if local_files_only and not cached:
+                raise LocalEntryNotFoundError("not cached")
+            return "cache" if local_files_only else "downloaded"
+
+        monkeypatch.setattr(f"huggingface_hub.{hub_name}", fake_hub)
+
+        # cached: used without internet, and arguments such as revision are passed on
+        assert func(*args, revision="r") == "cache"
+        assert [c[0] for c in calls] == [True]
+        assert calls[0][1]["revision"] == "r"
+
+        # not cached: downloaded
+        cached = False
+        calls.clear()
+        assert func(*args, revision="r") == "downloaded"
+        assert [c[0] for c in calls] == [True, False]
+
+    def test_other_errors_are_not_hidden(self, monkeypatch):
+        """e.g. a bad repo id must not be retried as if it were just uncached"""
+
+        def fake_hub(**kwargs):
+            raise ValueError("bad repo id")
+
+        monkeypatch.setattr("huggingface_hub.hf_hub_download", fake_hub)
+        with pytest.raises(ValueError):
+            utils.hf_download_cached("a/b", "c.pt")
+
+    def test_from_pretrained_cached(self):
+        class FakeModel:
+            cached = True
+
+            @classmethod
+            def from_pretrained(cls, repo_id, local_files_only=False, **kwargs):
+                if local_files_only and not cls.cached:
+                    raise OSError("not cached")
+                return "cache" if local_files_only else "internet"
+
+        assert utils.from_pretrained_cached(FakeModel, "a/b") == "cache"
+        FakeModel.cached = False
+        assert utils.from_pretrained_cached(FakeModel, "a/b") == "internet"
+
+
+class TestDownloadFileInterrupted:
+    def test_no_partial_file_left_under_final_name(self, tmp_path, monkeypatch):
+        class Response:
+            status_code = 200
+
+            @property
+            def content(self):
+                return b"data"
+
+        monkeypatch.setattr(utils.requests, "get", lambda url: Response())
+        path = utils.download_file("https://example.com/f.bin", save_dir=tmp_path)
+        assert Path(path).read_bytes() == b"data"
+        assert not list(tmp_path.glob("*.partial"))
+
+        # a failed write leaves nothing at the final name
+        def failing_replace(*args):
+            raise OSError("interrupted")
+
+        monkeypatch.setattr(utils.os, "replace", failing_replace)
+        with pytest.raises(OSError):
+            utils.download_file(
+                "https://example.com/g.bin", save_dir=tmp_path, redownload_existing=True
+            )
+        assert not (tmp_path / "g.bin").exists()
+
+
 class TestCenteredAudioTrim:
     """CenteredAudioTrim pads short audio on both sides, like librosa.util.pad_center"""
 
