@@ -260,8 +260,9 @@ def hf_download_cached(repo_id, filename, **kwargs):
     using the cached copy. This function checks the cache first and, if the file is
     there, does not use the internet.
 
-    A cached file is used even if the Hub has a newer revision of it. To get the newer
-    one, delete the file from the Hugging Face cache or pass `revision`.
+    A cached file is used even if the Hub has a newer revision of it, so pass a
+    pinned `revision` (a commit hash) to get predictable files: a different revision
+    is a different cache entry and is downloaded when first requested.
 
     Args:
         repo_id (str): e.g., "owner/repo"
@@ -311,7 +312,8 @@ def hf_snapshot_cached(repo_id, **kwargs):
 def from_pretrained_cached(model_cls, repo_id, **kwargs):
     """Load a `transformers` model, using the internet only if it is not cached
 
-    Like `hf_download_cached`, uses a cached model even if the Hub has a newer one.
+    Like `hf_download_cached`, uses a cached model even if the Hub has a newer one:
+    pass a pinned `revision` (a commit hash) to get a predictable model.
 
     Args:
         model_cls: class with a transformers-style `from_pretrained` method

@@ -94,6 +94,7 @@ class TestPerch2LiteRT:
         mock_download.assert_called_once_with(
             repo_id="justinchuby/Perch-onnx",
             filename="perch_v2.tflite",
+            revision="da88bf8c37c0b3068fc706fe509f633b9fbd28c1",
             local_files_only=True,
         )
         mock_interpreter_cls.assert_called_once_with(

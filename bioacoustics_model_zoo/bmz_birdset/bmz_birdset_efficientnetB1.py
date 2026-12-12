@@ -127,6 +127,8 @@ class BirdSetEfficientNetB1(SpectrogramClassifier):
             "DBD-research-group/EfficientNet-B1-BirdSet-XCL",
             cache_dir=hf_cache_dir,
             ignore_mismatched_sizes=True,
+            # pinned commit of the HF repo: files are loaded from the cache once downloaded
+            revision="2db0607ef5c950f7d1a679663c0f4b89d029db6a",
         )
         # note that this class list seems to use the Birdnet 2022 taxonomy
         # use name_conversions github repo to convert between these codes and common/scientific names

@@ -18,6 +18,8 @@ from bioacoustics_model_zoo.utils import (
 )
 
 GEOMODEL_REPO_ID = "sammlapp/BirdNET_GeoModel"
+# pinned commit of the HF repo: files are loaded from the cache once downloaded
+GEOMODEL_HF_REVISION = "976d2041372e442807f67cb9dfca7e1d08e9f68b"
 
 # files on the HF repo for each version. File names changed between versions
 # (12K / 17K classes), and only some formats are on HF for each version.
@@ -120,11 +122,14 @@ class BirdNETGeomodel:
         if checkpoint_path is None or label_path is None:
             files = GEOMODEL_HF_FILES[self.version]
             if label_path is None:
-                label_path = hf_download_cached(GEOMODEL_REPO_ID, files["labels"])
+                label_path = hf_download_cached(
+                    GEOMODEL_REPO_ID, files["labels"], revision=GEOMODEL_HF_REVISION
+                )
             if checkpoint_path is None:
                 checkpoint_path = hf_download_cached(
                     GEOMODEL_REPO_ID,
                     files["checkpoint"],
+                    revision=GEOMODEL_HF_REVISION,
                 )
         checkpoint_path = str(checkpoint_path)
 

@@ -245,8 +245,13 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
   `BirdCODE`, `BirdMixIT`, `Perch2ONNX`, `Perch2LiteRT`, `BirdSetConvNeXT`,
   `BirdSetEfficientNetB1`). Offline, they took about 20 extra seconds per file to load.
   If a file is updated on the Hub, the cached copy is now used until it is deleted
-  from the cache. Perch (v1) and YAMNet, which use `kagglehub` with a versioned
-  handle, already load offline once cached.
+  from the cache. To keep updates predictable, `BirdNET_V3`, `BirdNETGeomodel`
+  and `BirdCODE` now load files from a pinned commit of their Hub repo (like
+  `BirdMixIT`), rather than the latest one; so do `BirdNET_V2`,
+  `BirdNETOccurrenceModel`, `Perch2ONNX`, `Perch2LiteRT` and the BirdSet models. A new
+  release of the zoo bumps the pins.
+  `BirdCODE(version=...)` still accepts another revision. Perch (v1) and YAMNet,
+  which use `kagglehub` with a versioned handle, already load offline once cached.
 - An interrupted download no longer leaves a partial file that is later used as if it
   were complete (files downloaded from a URL, e.g. HawkEars).
 - **`BatDetect2.predict()` raised a `ValueError` if any clip had no detections**,

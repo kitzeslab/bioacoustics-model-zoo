@@ -106,6 +106,8 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
         model_path = hf_download_cached(
             repo_id="justinchuby/Perch-onnx",
             filename="perch_v2.tflite",
+            # pinned commit of the HF repo
+            revision="da88bf8c37c0b3068fc706fe509f633b9fbd28c1",
         )
 
         self.tf_model = Interpreter(

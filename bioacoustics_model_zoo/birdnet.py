@@ -24,6 +24,8 @@ from bioacoustics_model_zoo.tensorflow_wrapper import (
 BIRDNET_HF_HANDLES = {
     "2.4": {
         "repo_id": "sammlapp/BirdNET_v2.4",
+        # pinned commit of the HF repo: files are loaded from the cache once downloaded
+        "revision": "ea9fa138d7e35a19a6e2dce28919a39045e5e4eb",
         "tflite_FP16_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP16.tflite",
         "tflite_FP32_checkpoint": "V2.4/BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite",
         "tflite_FP32_metamodel": "V2.4/geomodel_v2.4_2024_model-fp32.tflite",
@@ -32,6 +34,8 @@ BIRDNET_HF_HANDLES = {
     },
     "3.0": {
         "repo_id": "sammlapp/BirdNET-v3.0",
+        # pinned commit of the HF repo: files are loaded from the cache once downloaded
+        "revision": "d63563505e715b41aa9e3966b31d9e44d7d99465",
         "pt_checkpoint": "BirdNET+_V3.0_Global_12K_FP32.pt",
         "onnx_checkpoint": "BirdNET+_V3.0_Global_12K_FP16_pruned.onnx",
         "labels": "BirdNET+_V3.0_Global_12K_Labels.csv",
@@ -180,10 +184,12 @@ class BirdNET_V3(SpectrogramClassifier):
         weights_path = hf_download_cached(
             handles["repo_id"],
             handles["pt_checkpoint"],
+            revision=handles["revision"],
         )
         classes_path = hf_download_cached(
             handles["repo_id"],
             handles["labels"],
+            revision=handles["revision"],
         )
         arch = torch.jit.load(weights_path, map_location="cpu")
         classes = pd.read_csv(classes_path)
@@ -271,7 +277,8 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
                 the checkpoint that the upstream `birdnet` package and BirdNET-Analyzer use.
                 Can also be a local path to a .tflite file, e.g. the FP16 model:
                 `huggingface_hub.hf_hub_download(BIRDNET_HF_HANDLES["2.4"]["repo_id"],
-                BIRDNET_HF_HANDLES["2.4"]["tflite_FP16_checkpoint"])`.
+                BIRDNET_HF_HANDLES["2.4"]["tflite_FP16_checkpoint"],
+                revision=BIRDNET_HF_HANDLES["2.4"]["revision"])`.
                 FP16 scores differ from FP32 by up to about 1 logit.
             label_path: default None downloads the BirdNET labels.txt from HuggingFace.
                 Can also be a local path to a .txt file
@@ -336,6 +343,7 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
             label_path = hf_download_cached(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
                 filename=BIRDNET_HF_HANDLES[self.version]["labels"],
+                revision=BIRDNET_HF_HANDLES[self.version]["revision"],
             )
         else:  # assert local path exists
             label_path = Path(label_path).resolve()
@@ -344,6 +352,7 @@ class BirdNET_V2(TensorFlowModelWithPytorchClassifier):
             tflite_path = hf_download_cached(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
                 filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP32_checkpoint"],
+                revision=BIRDNET_HF_HANDLES[self.version]["revision"],
             )
         else:
             tflite_path = Path(tflite_path).resolve()
@@ -516,6 +525,7 @@ class BirdNETOccurrenceModel:
             label_path = hf_download_cached(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
                 filename=BIRDNET_HF_HANDLES[self.version]["labels"],
+                revision=BIRDNET_HF_HANDLES[self.version]["revision"],
             )
         else:  # assert local path exists
             label_path = Path(label_path).resolve()
@@ -532,6 +542,7 @@ class BirdNETOccurrenceModel:
             model_path = hf_download_cached(
                 repo_id=BIRDNET_HF_HANDLES[self.version]["repo_id"],
                 filename=BIRDNET_HF_HANDLES[self.version]["tflite_FP32_metamodel"],
+                revision=BIRDNET_HF_HANDLES[self.version]["revision"],
             )
         else:
             model_path = Path(checkpoint_path).resolve()

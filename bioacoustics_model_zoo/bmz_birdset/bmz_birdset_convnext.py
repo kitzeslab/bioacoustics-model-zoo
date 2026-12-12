@@ -135,6 +135,8 @@ class BirdSetConvNeXT(SpectrogramClassifier):
             "DBD-research-group/ConvNeXT-Base-BirdSet-XCL",
             cache_dir=hf_cache_dir,
             ignore_mismatched_sizes=True,
+            # pinned commit of the HF repo: files are loaded from the cache once downloaded
+            revision="136d36f4e29cb7f1b79309cc6f94a468aaa62622",
         )
 
         # note that this class list seems to use the Birdnet 2022 taxonomy

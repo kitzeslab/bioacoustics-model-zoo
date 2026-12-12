@@ -142,3 +142,19 @@ def test_version_3_0_3():
     assert len(geo.classes) == 12314
     assert geo(*ITHACA, 20).shape == (1, 12314)
     assert len(geo.get_species_list(*ITHACA)) > 0
+
+
+def test_hf_files_are_pinned_to_a_revision(tmp_path):
+    """default files come from a pinned commit of the HF repo"""
+    from unittest.mock import patch
+    from bioacoustics_model_zoo import birdnet_geomodel
+
+    with patch.object(
+        birdnet_geomodel, "hf_download_cached", return_value=str(tmp_path / "x")
+    ) as mock_download:
+        with pytest.raises(Exception):  # the fake files cannot be loaded
+            birdnet_geomodel.BirdNETGeomodel()
+    assert mock_download.call_count >= 1
+    for call in mock_download.call_args_list:
+        assert call.kwargs["revision"] == birdnet_geomodel.GEOMODEL_HF_REVISION
+    assert len(birdnet_geomodel.GEOMODEL_HF_REVISION) == 40

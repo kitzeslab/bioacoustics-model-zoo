@@ -114,8 +114,10 @@ def audio_48k(tmp_path):
 @requires_birdcode
 class TestBirdCODEInit:
     def test_attributes(self, model, mock_hub):
+        # default: the pinned revision, not whatever is latest on the Hub
         mock_hub.assert_called_once_with(
-            "EarthSpeciesProject/sed-birdcode", revision=None
+            "EarthSpeciesProject/sed-birdcode",
+            revision="fd16e12a98360db51b4b6e9c23e29309a804661d",
         )
         assert list(model.classes) == LABELS
         assert model.sample_duration == 5.0
