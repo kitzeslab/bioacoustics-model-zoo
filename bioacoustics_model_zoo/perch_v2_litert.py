@@ -94,10 +94,17 @@ class Perch2LiteRT(TensorFlowModelWithPytorchClassifier):
                 """
             ) from exc
 
+        labels_path = hf_download_cached(
+            repo_id="sammlapp/Perch_v2_headless",
+            filename="labels.csv",
+            revision="7ba46c747c8704e0f39db43a5ace44445a6a6def",
+        )
+        classes = pd.read_csv(labels_path).values[:, 0].tolist()
+
         # initialize parent class with methods for training custom classifier head
         super().__init__(
             embedding_size=1536,
-            classes=list(range(14795)),  # class_lists["labels"]["classes"],
+            classes=classes,
             sample_duration=5,
             sample_rate=32000,
         )
