@@ -9,7 +9,7 @@ import bioacoustics_model_zoo  # loads torch before tensorflow, the other order 
 tf = pytest.importorskip("tensorflow")
 
 from bioacoustics_model_zoo import howlish
-from bioacoustics_model_zoo.howlish import HOWLish, log_mel_examples, n_examples
+from bioacoustics_model_zoo.howlish import HOWLish, log_mel_examples
 
 
 @pytest.fixture
@@ -50,14 +50,13 @@ def test_predict_runs_graph(tiny_graph, index_wav):
 
 
 def test_examples_are_back_to_back(tiny_graph, index_wav):
-    """each example starts exactly k * 7680 samples in, also where k * 0.96 * 8000
-    lands just below the integer in floating point (k = 11 and 15 here)"""
+    """example k starts k * 7680 samples (k * 0.96 s) into the file"""
     path, n = index_wav
     model = HOWLish(checkpoint_path=tiny_graph)
     model.batch_forward = lambda batch, **kw: {
         -1: np.array([[s.data.samples[0] * n] for s in batch])
     }
-    raw = model.predict([path], window_size=1, batch_size=4)
+    raw = model.predict([path], score_smoothing_window=1, batch_size=4)
     k = np.arange(len(raw))
     assert np.allclose(raw["wolf_howl"].to_numpy(), k * 7680, atol=0.01)
     assert np.allclose(raw.index.get_level_values("start_time"), k * 0.96)
@@ -74,15 +73,16 @@ def test_moving_average(tiny_graph, index_wav):
     assert np.allclose(df["wolf_howl"].to_numpy(), np.arange(len(df)) + 1)
     start = df.index.get_level_values("start_time").to_numpy()
     end = df.index.get_level_values("end_time").to_numpy()
-    assert np.allclose(end - start, 3 * 0.96)
+    assert np.allclose(end - start, 2 * 0.96 + 1.0)  # first to last example
 
 
 def test_example_count_in_samples(tiny_graph, tmp_path):
     """307,520 samples hold 40 examples; counting in float seconds gave 39"""
-    assert [n_examples(n) for n in (7999, 8000, 307519, 307520)] == [0, 1, 39, 40]
     path = tmp_path / "edge.wav"
     sf.write(path, np.zeros(307520), 8000)
-    raw = HOWLish(checkpoint_path=tiny_graph).predict([str(path)], window_size=1)
+    raw = HOWLish(checkpoint_path=tiny_graph).predict(
+        [str(path)], score_smoothing_window=1
+    )
     assert len(raw) == 40
 
 
@@ -90,9 +90,10 @@ def test_files_stay_separate(tiny_graph, index_wav, tmp_path):
     path, _ = index_wav
     bad = tmp_path / "bad.wav"
     bad.write_bytes(b"not audio")
-    with pytest.warns(UserWarning, match="skips"):
-        df = HOWLish(checkpoint_path=tiny_graph).predict([path, str(bad), path])
+    with pytest.warns(UserWarning, match="failed to preprocess"):
+        df = HOWLish(checkpoint_path=tiny_graph).predict([path, path, str(bad)])
     assert len(df) == 2 * 18  # the same file twice is not averaged across the join
+    assert df["wolf_howl"].notna().all()  # the unreadable file adds no NaN
 
 
 def test_failed_clip_scores_nan(tiny_graph, index_wav):
@@ -108,7 +109,7 @@ def test_failed_clip_scores_nan(tiny_graph, index_wav):
 
     model.preprocessor.forward = flaky
     with pytest.warns(UserWarning, match="failed to preprocess"):
-        raw = model.predict([path], window_size=1, batch_size=4)
+        raw = model.predict([path], score_smoothing_window=1, batch_size=4)
     assert len(raw) == 20
     assert np.isnan(raw["wolf_howl"].to_numpy()).tolist() == [i == 4 for i in range(20)]
 

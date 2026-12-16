@@ -432,7 +432,7 @@ Similar API to MultiSpeciesWhale (see above), but has only one output class for 
 Model details and attributions: https://www.kaggle.com/models/google/humpback-whale
 
 ### [HOWLish](https://github.com/CamposRF/HOWLish)
-Wolf (*Canis lupus*) howl detector for 8 kHz audio, a VGGish CNN fine-tuned on soundscapes from the Iberian Peninsula. `predict()` follows the authors' detection pipeline: scores on back-to-back 0.96 s examples, averaged over 3 examples. The authors keep windows above 0.90 and review 110 s of audio around each one; those review steps (threshold, clips, dropping overlapping clips) are not part of `predict()`, see `detection_pipeline/HOWLish_pipeline.py` in the [authors' repository](https://github.com/CamposRF/HOWLish). Weights: [Zenodo](https://zenodo.org/records/24201346), MIT.
+Wolf (*Canis lupus*) howl detector for 8 kHz audio, a VGGish CNN fine-tuned on soundscapes from the Iberian Peninsula. `predict()` follows the authors' detection pipeline: scores on 0.96 s examples (1.0 s of audio each, one every 0.96 s), then a plain moving average over 3 examples. The authors keep windows above 0.90 and review 110 s of audio around each one; those review steps (threshold, clips, dropping overlapping clips) are not part of `predict()`, see `detection_pipeline/HOWLish_pipeline.py` in the [authors' repository](https://github.com/CamposRF/HOWLish). Weights: [Zenodo](https://zenodo.org/records/24201346), MIT.
 
 Suggested citation:
 ```
@@ -445,7 +445,7 @@ import bioacoustics_model_zoo as bmz
 
 m = bmz.HOWLish()
 scores = m.predict(['test.wav'])  # moving average over 3 examples, as in the paper
-raw = m.predict(['test.wav'], window_size=1)  # one score per 0.96 s example
+raw = m.predict(['test.wav'], score_smoothing_window=1)  # one score per 0.96 s example
 candidates = scores[scores['wolf_howl'] > 0.90]
 ```
 
