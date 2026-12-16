@@ -70,6 +70,8 @@ def test_moving_average(tiny_graph, index_wav):
     }
     with pytest.warns(UserWarning, match="clip_overlap"):
         df = model.predict([path], clip_overlap=0.5)  # Dipper passes clip_overlap
+    with pytest.warns(UserWarning, match="overlap_fraction"):
+        assert len(model.predict([path], overlap_fraction=0.5)) == len(df)
     assert np.allclose(df["wolf_howl"].to_numpy(), np.arange(len(df)) + 1)
     start = df.index.get_level_values("start_time").to_numpy()
     end = df.index.get_level_values("end_time").to_numpy()
@@ -121,10 +123,12 @@ def test_rejects_wrong_download(tiny_graph, monkeypatch):
 
 
 def test_short_file(tiny_graph, tmp_path):
-    path = tmp_path / "short.wav"
-    sf.write(path, np.zeros(4000), 8000)
-    df = HOWLish(checkpoint_path=tiny_graph).predict([str(path)])
-    assert len(df) == 0 and list(df.columns) == ["wolf_howl"]
+    model = HOWLish(checkpoint_path=tiny_graph)
+    for n in (4000, 16000):  # 0.5 s: no example; 2.0 s: 2 examples, no full window
+        path = tmp_path / f"short_{n}.wav"
+        sf.write(path, np.zeros(n), 8000)
+        df = model.predict([str(path)])
+        assert len(df) == 0 and list(df.columns) == ["wolf_howl"]
 
 
 @pytest.mark.slow

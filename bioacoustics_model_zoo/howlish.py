@@ -81,7 +81,7 @@ def _mel_matrix(n_mels=64, low_hz=125.0, high_hz=2000.0):
             (upper - bins_mel[:, None]) / (upper - center),
         ),
     )
-    weights[0, :] = 0  # the DC bin gets no weight, as upstream (L189-190)
+    weights[0, :] = 0  # the DC bin gets no weight, as upstream (L191)
     return weights
 
 
@@ -235,7 +235,7 @@ class HOWLish(TensorFlowModelWithPytorchClassifier):
                 average, a plain (rectangular) mean; 3 in the authors' pipeline.
                 1 returns the score of each example
             **kwargs: passed to CNN.predict(), e.g. batch_size, num_workers.
-                clip_overlap, clip_overlap_fraction, clip_step and final_clip
+                clip_overlap, overlap_fraction, clip_step and final_clip
                 are ignored with a warning: HOWLish sets the examples itself
                 (Dipper passes clip_overlap to every model).
 
@@ -247,7 +247,7 @@ class HOWLish(TensorFlowModelWithPytorchClassifier):
             or that cannot be read give no rows; an example that fails to load
             makes the windows that include it NaN.
         """
-        for key in ("clip_overlap", "clip_overlap_fraction", "clip_step", "final_clip"):
+        for key in ("clip_overlap", "overlap_fraction", "clip_step", "final_clip"):
             if kwargs.pop(key, None) is not None:
                 warnings.warn(f"HOWLish ignores {key}: examples are 0.96 s apart")
         # back-to-back examples as vggish_input.py frames them: one every 0.96 s,
@@ -266,11 +266,10 @@ class HOWLish(TensorFlowModelWithPytorchClassifier):
         recording = np.cumsum(scores.index.get_level_values("start_time") == 0)
         rows = []
         for _, rec in scores.groupby(recording):
-            if len(rec) < w:  # no full window in this recording
-                continue
             avg = np.convolve(rec["wolf_howl"], np.ones(w) / w, "valid")
             starts = rec.index.get_level_values("start_time")[: len(avg)]
             ends = rec.index.get_level_values("end_time")[w - 1 :]
+            # zip stops at the shortest: fewer examples than w gives no rows
             rows += zip(rec.index.get_level_values("file"), starts, ends, avg)
         df = pd.DataFrame(rows, columns=["file", "start_time", "end_time", "wolf_howl"])
         return df.set_index(["file", "start_time", "end_time"])

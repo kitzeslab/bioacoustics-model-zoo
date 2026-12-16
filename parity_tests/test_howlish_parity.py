@@ -79,27 +79,26 @@ TOLERANCES = {
     "clipped": 1e-5,
     "nonstandard_37k": 1e-5,
 }
-# examples that start one sample early differ by up to 0.066 (measured); the
-# others agree within 1e-5, checked by TOY_SHIFTED_MAX
-TOY_TOLERANCE = 0.08
-TOY_SHIFTED_MAX = 0.01  # max fraction of examples over 1e-5
+# examples that start one sample early differ by up to 0.066 (measured), 0.022
+# after the moving average; test_toy_data checks that only those differ
+TOY_TOLERANCE = (0.08, 0.03)  # per example, moving average
 
 
 @pytest.fixture(scope="module")
 def checkpoint():
     from bioacoustics_model_zoo.howlish import CHECKPOINTS
-    from bioacoustics_model_zoo.utils import download_cached_file
+    from bioacoustics_model_zoo.utils import download_cached_file, verify_file_sha256
 
     url, sha256 = CHECKPOINTS["v1.0.0"]
-    return str(
-        download_cached_file(
-            url,
-            filename=url.split("/")[-1],
-            model_name="howlish",
-            model_version="v1.0.0",
-            sha256=sha256,
-        )
+    path = download_cached_file(
+        url,
+        filename=url.split("/")[-1],
+        model_name="howlish",
+        model_version="v1.0.0",
+        sha256=sha256,
     )
+    assert verify_file_sha256(path, sha256)
+    return str(path)
 
 
 @pytest.fixture(scope="module")
@@ -159,7 +158,7 @@ def run_upstream(upstream, path):
         return np.array([my_func(e) for e in examples.reshape(-1, 96 * 64)])
 
 
-def compare(bmz_model, upstream, path, label, atol):
+def compare(bmz_model, upstream, path, label, atol, smoothed_atol=None):
     expected = run_upstream(upstream, path)
     raw = bmz_model.predict([path], score_smoothing_window=1, progress_bar=False)
     smoothed = bmz_model.predict([path], progress_bar=False)
@@ -186,7 +185,7 @@ def compare(bmz_model, upstream, path, label, atol):
         assert_allclose_report(
             smoothed["wolf_howl"],
             moving_average(expected),
-            atol,
+            atol if smoothed_atol is None else smoothed_atol,
             name=f"{label} moving average",
         )
     diff = np.abs(scores - expected)[finite]
@@ -217,5 +216,9 @@ def test_tolerances_cover_corner_cases():
 @pytest.mark.skipif(TOY_DATA is None, reason="set HOWLISH_TOY_DATA")
 @pytest.mark.parametrize("name", ["L080_20230522_195840", "L094_20230722_230000"])
 def test_toy_data(bmz_model, upstream, name):
-    diff = compare(bmz_model, upstream, f"{TOY_DATA}/{name}.WAV", name, TOY_TOLERANCE)
-    assert (diff > 1e-5).mean() <= TOY_SHIFTED_MAX
+    diff = compare(bmz_model, upstream, f"{TOY_DATA}/{name}.WAV", name, *TOY_TOLERANCE)
+    # the loader starts example k at int(k * 0.96 * 8000), one sample early
+    # where floating point lands just below k * 7680
+    k = np.arange(len(diff))
+    early = np.round(k * 0.96, 10) * 8000 < k * 7680
+    assert set(np.flatnonzero(diff > 1e-5)) <= set(np.flatnonzero(early))
