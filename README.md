@@ -157,6 +157,9 @@ m.predict_frames(['test.wav'], region="CA-ON", date="0601")
 # output matches other opensoundscape/bmz classifiers
 m.predict(['test.wav'], num_workers=1, batch_size=64)
 
+# faster CPU inference: `pip install openvino`. HawkEars (britekit) then automatically runs
+# the ONNX models with OpenVINO whenever device="cpu" (no other changes; ~7x faster than PyTorch CPU in benchmarking/RESULTS.md)
+
 # note that in general, you can also initialize the file with a config file with customization of inference parameters (see documentation on HawkEars repo)
 ```
 
@@ -228,7 +231,16 @@ m.save(save_path)
 
 ### [BirdNET V3](https://github.com/birdnet-team/BirdNET-Analyzer)
 
-BirdNET+ V3.0: PyTorch classification and embedding model for ~11,700 species (3 second clips at 32 kHz). Runs on GPU; no TensorFlow or LiteRT needed.
+BirdNET+ V3.0: classification and embedding model for ~11,700 species (3 second clips at 32 kHz). No TensorFlow or LiteRT needed. The `format` argument selects the model file and runtime:
+
+- `format="auto"` (default): CoreML on Apple silicon (MPS), PyTorch on CUDA GPUs, OpenVINO on CPU if installed (`pip install openvino`), otherwise ONNX Runtime (`pip install onnxruntime`)
+- `"torch"`: TorchScript checkpoint on CPU, CUDA, or MPS; required for training
+- `"coreml"`: CoreML model on CPU + Apple GPU (`pip install coremltools`)
+- `"onnx"`: ONNX model with ONNX Runtime on CPU (`pip install onnxruntime`)
+- `"tflite"`: TFLite model with LiteRT on CPU, one clip at a time (`pip install ai-edge-litert`)
+- `"openvino"`: ONNX model with OpenVINO on CPU, about 1.4x faster than `"onnx"` (`pip install openvino`)
+
+If none of the packages for the automatic choice is installed, `auto` falls back to PyTorch and warns. All formats give the same scores as PyTorch to about 2e-4 (see `parity_tests/README.md`).
 
 Example:
 
@@ -236,6 +248,7 @@ Example:
 import bioacoustics_model_zoo as bmz
 m = bmz.BirdNET_V3()  # class names are scientific names by default
 # m = bmz.BirdNET_V3(class_names="common_name")  # or any column of m.class_df
+# m = bmz.BirdNET_V3(format="torch")  # force PyTorch
 m.predict(['test.wav']) # returns dataframe of per-class scores
 m.embed(['test.wav']) # returns dataframe of 1280-dim embeddings
 ```

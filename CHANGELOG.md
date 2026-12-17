@@ -6,7 +6,30 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ## [Unreleased]
 
+### Documented
+
+- `HawkEars2` on `device="cpu"` is about 7x faster when `openvino` is installed
+  (`pip install openvino`): the upstream britekit predictor then runs the ONNX models
+  bundled with the HawkEars download through OpenVINO. No BMZ code change; scores match
+  PyTorch to within 0.005. See `benchmarking/RESULTS.md`.
+
 ### Changed
+
+- **`BirdNET_V3` has a new `format` argument, and by default (`format="auto"`) no
+  longer always runs the PyTorch model.** `"auto"` uses the CoreML model when Apple MPS
+  is available (`pip install coremltools`), PyTorch when CUDA is available, and on CPU the
+  ONNX model with OpenVINO (`pip install openvino`), or with ONNX Runtime
+  (`pip install onnxruntime`) if openvino is not installed; if none of these packages is
+  installed it falls back to PyTorch with a warning. Formats: `"torch"` (the only one that supports
+  training, and the only one that uses the `device` setting), `"coreml"`, `"onnx"`,
+  `"tflite"` (`pip install ai-edge-litert`) and `"openvino"` (`pip install openvino`).
+  On an Apple M5 CPU, 30 min of audio takes 17.1 s with ONNX Runtime, 12.2 s with
+  OpenVINO and 14.5 s with TFLite, vs 150.6 s with PyTorch; CoreML takes 4.8 s
+  (see `benchmarking/RESULTS.md`). All formats match PyTorch to about 2e-4 in
+  scores (`parity_tests/README.md`). OpenVINO needs float32 precision and a fixed input shape to
+  do so, which BMZ sets (with OpenVINO's defaults on Apple silicon scores were up to
+  0.2 off, and up to 0.87 on clipped audio). The model files are loaded from a newer pinned
+  commit of `sammlapp/BirdNET-v3.0` (the PyTorch checkpoint and labels are unchanged).
 
 - **`BirdNETGeomodel` now loads BirdNET+ Geomodel V4.0 by default, and has a new
   API.** V4.0 scores 17,612 species of the BirdNET taxonomy (V3.0.3: 12,314) and its

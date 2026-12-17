@@ -116,7 +116,13 @@ def upstream_model():
 def bmz_models():
     from bioacoustics_model_zoo import BirdNET_V3
 
-    return {"soxr_hq": BirdNET_V3(), "scipy": BirdNET_V3(resample_type="scipy")}
+    # format="torch": the TorchScript checkpoint that upstream's "pt" backend runs
+    # (the default format="auto" would pick CoreML or OpenVINO; see
+    # test_birdnet_v3_formats_parity.py for those)
+    return {
+        "soxr_hq": BirdNET_V3(format="torch"),
+        "scipy": BirdNET_V3(format="torch", resample_type="scipy"),
+    }
 
 
 def run_upstream(model, audio_path):

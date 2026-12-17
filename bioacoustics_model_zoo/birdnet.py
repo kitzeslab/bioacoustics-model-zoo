@@ -16,6 +16,7 @@ from bioacoustics_model_zoo.utils import (
     AudioSampleArrayDataloader,
     collate_to_torch_tensor,
     register_bmz_model,
+    require,
 )
 from bioacoustics_model_zoo.tensorflow_wrapper import (
     TensorFlowModelWithPytorchClassifier,
@@ -35,8 +36,15 @@ BIRDNET_HF_HANDLES = {
     "3.0": {
         "repo_id": "sammlapp/BirdNET-v3.0",
         # pinned commit of the HF repo: files are loaded from the cache once downloaded
-        "revision": "d63563505e715b41aa9e3966b31d9e44d7d99465",
+        "revision": "0e0794e706d4aefbb2c9823153b1ddd21650aaac",
         "pt_checkpoint": "BirdNET+_V3.0_Global_12K_FP32.pt",
+        "onnx_fp32_checkpoint": "BirdNET+_V3.0_Global_12K_FP32.onnx",
+        "tflite_fp32_checkpoint": "BirdNET+_V3.0_Global_12K_FP32.tflite",
+        "coreml_files": [
+            "BirdNET+_V3.0_Global_12K_FP32.mlpackage/Manifest.json",
+            "BirdNET+_V3.0_Global_12K_FP32.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+            "BirdNET+_V3.0_Global_12K_FP32.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+        ],
         "onnx_checkpoint": "BirdNET+_V3.0_Global_12K_FP16_pruned.onnx",
         "labels": "BirdNET+_V3.0_Global_12K_Labels.csv",
         "taxonomy": "BirdNET+_Taxonomy_v0.5-Nov2026.zip",
@@ -122,9 +130,194 @@ def _use_birdnet_clip_loader(model, resample_type):
     model.preprocessor.pipeline["load_audio"] = loader
 
 
+BIRDNET3_FORMATS = ("auto", "torch", "coreml", "onnx", "tflite", "openvino")
+
+
+def _resolve_birdnet3_format(format):
+    """Choose the model format for `format="auto"`, or validate an explicit format
+
+    auto: "torch" if CUDA is available; "coreml" if Apple MPS is available; otherwise
+    on CPU "openvino", or "onnx" if openvino is not installed. If the package for none
+    of the fast runtimes is installed, "torch" with a warning.
+    """
+    import importlib.util
+
+    if format not in BIRDNET3_FORMATS:
+        raise ValueError(f"format must be one of {BIRDNET3_FORMATS}, got {format!r}")
+    if format != "auto":
+        return format
+    if torch.cuda.is_available():
+        return "torch"
+    if torch.backends.mps.is_available():
+        candidates = [("coreml", "coremltools")]
+    else:
+        candidates = [("openvino", "openvino"), ("onnx", "onnxruntime")]
+    for fmt, pkg in candidates:
+        if importlib.util.find_spec(pkg) is not None:
+            return fmt
+    packages = " or ".join(pkg for _, pkg in candidates)
+    warnings.warn(
+        f"BirdNET_V3(format='auto'): none of the faster runtimes is installed, so the "
+        f"slower PyTorch model is used. Install with: pip install {candidates[0][1]}"
+        f" (needs {packages})"
+    )
+    return "torch"
+
+
+class _NonTorchNetwork(torch.nn.Module):
+    """Base for runtimes used as `BirdNET_V3.network` in place of the TorchScript model
+
+    Called like the TorchScript model, `scores, embeddings = network(clips)`, but takes
+    and returns numpy arrays (clips: float32 array of shape [batch, 96000]). It is a
+    torch Module (with no parameters) only because OpenSoundscape requires it.
+    """
+
+
+class _ONNXRuntimeBackend(_NonTorchNetwork):
+    """Runs the BirdNET V3 ONNX file with ONNX Runtime on CPU (any batch size)"""
+
+    def __init__(self, onnx_path):
+        super().__init__()
+        ort = require(
+            "onnxruntime", "pip install onnxruntime", needed_by="BirdNET_V3 (onnx)"
+        )
+        self.session = ort.InferenceSession(
+            onnx_path, providers=["CPUExecutionProvider"]
+        )
+        self.input_name = self.session.get_inputs()[0].name
+        self.output_names = ["predictions", "embeddings"]
+
+    def forward(self, x):
+        scores, embeddings = self.session.run(self.output_names, {self.input_name: x})
+        return scores, embeddings
+
+
+class _TFLiteBackend(_NonTorchNetwork):
+    """Runs the BirdNET V3 TFLite model with LiteRT, one clip at a time
+
+    The model has a fixed input of one clip, so a batch is run clip by clip.
+    """
+
+    def __init__(self, tflite_path, num_threads=1):
+        super().__init__()
+        tflite = require(
+            "ai_edge_litert.interpreter",
+            "pip install ai-edge-litert",
+            needed_by="BirdNET_V3 (tflite)",
+        )
+        interpreter = tflite.Interpreter(
+            model_path=tflite_path, num_threads=num_threads
+        )
+        # the stored input shape is (1, 1): resize to one 3 s clip at 32 kHz
+        interpreter.resize_tensor_input(
+            interpreter.get_input_details()[0]["index"], [1, 96000]
+        )
+        interpreter.allocate_tensors()
+        self.runner = interpreter.get_signature_runner("serving_default")
+
+    def forward(self, x):
+        outs = [self.runner(x=clip[None, :]) for clip in x]
+        return (
+            np.concatenate([o["predictions"] for o in outs]),
+            np.concatenate([o["embeddings"] for o in outs]),
+        )
+
+
+class _OpenVINOBackend(_NonTorchNetwork):
+    """Runs the BirdNET V3 ONNX file with OpenVINO on CPU
+
+    Two settings are needed for OpenVINO to reproduce the other runtimes (without
+    them, scores are up to 0.2 off, and up to 0.87 on clipped audio):
+    - float32 inference. OpenVINO's CPU default on Apple silicon is float16, which is
+      too coarse for the log-spectrogram front end inside the model.
+    - a fixed input shape. With a dynamic batch, OpenVINO gets the output size of
+      the model's stride-2 convolutions wrong (width 10 instead of 9), which
+      changes all later layers.
+    A model is therefore compiled for each batch size seen (a few seconds each, cached).
+    """
+
+    def __init__(self, onnx_path):
+        super().__init__()
+        self.ov = require(
+            "openvino", "pip install openvino", needed_by="BirdNET_V3 (openvino)"
+        )
+        self.core = self.ov.Core()
+        self.model = self.core.read_model(onnx_path)
+        self.compiled = {}  # batch size -> compiled model
+
+    def _compiled_for(self, batch_size):
+        if batch_size not in self.compiled:
+            import openvino.properties.hint as hint
+
+            model = self.model.clone()
+            model.reshape([batch_size, 96000])
+            self.compiled[batch_size] = self.core.compile_model(
+                model, "CPU", {hint.inference_precision(): self.ov.Type.f32}
+            )
+        return self.compiled[batch_size]
+
+    def forward(self, x):
+        compiled = self._compiled_for(len(x))
+        result = compiled(x)
+        return (
+            result[compiled.output("predictions")],
+            result[compiled.output("embeddings")],
+        )
+
+
+def _assemble_mlpackage(downloaded_paths, revision):
+    """Copy the downloaded .mlpackage files into a real .mlpackage folder
+
+    CoreML cannot compile a package whose files are symlinks, which is what the
+    Hugging Face cache holds. Copies once per revision, into the bmz cache.
+    """
+    import shutil
+    from bioacoustics_model_zoo.cache import get_model_cache_dir
+
+    files = BIRDNET_HF_HANDLES["3.0"]["coreml_files"]
+    package_name = Path(files[0]).parts[0]  # "<name>.mlpackage"
+    target = get_model_cache_dir("birdnet3_coreml", revision[:12]) / package_name
+    for src, rel in zip(downloaded_paths, files):
+        dst = target / Path(rel).relative_to(package_name)
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(dst.name + ".tmp")
+            shutil.copyfile(src, tmp)  # follows the symlink
+            tmp.rename(dst)
+    return str(target)
+
+
+class _CoreMLBackend(_NonTorchNetwork):
+    """Runs the BirdNET V3 CoreML model (CPU + Apple GPU), one clip at a time
+
+    The model has a fixed input of one clip, so a batch is run clip by clip. It
+    outputs the same scores as the PyTorch model.
+    """
+
+    def __init__(self, mlpackage_path):
+        super().__init__()
+        ct = require(
+            "coremltools", "pip install coremltools", needed_by="BirdNET_V3 (coreml)"
+        )
+        self.model = ct.models.MLModel(
+            mlpackage_path, compute_units=ct.ComputeUnit.CPU_AND_GPU
+        )
+        self.input_name = self.model.get_spec().description.input[0].name
+
+    def forward(self, x):
+        preds, embs = [], []
+        for clip in x:
+            out = self.model.predict({self.input_name: clip[None, :]})
+            preds.append(np.asarray(out["predictions"]).reshape(1, -1))
+            embs.append(np.asarray(out["embeddings"]).reshape(1, -1))
+        return np.concatenate(preds).astype(np.float32), np.concatenate(embs).astype(
+            np.float32
+        )
+
+
 @register_bmz_model
 class BirdNET_V3(SpectrogramClassifier):
-    """BirdNET V3 model in PyTorch
+    """BirdNET V3 model, in PyTorch, CoreML, or OpenVINO format
 
     The BirdNET model is developed by the K. Lisa Yang Center for Conservation
     Bioacoustics at the Cornell Lab of Ornithology in collaboration with
@@ -149,6 +342,24 @@ class BirdNET_V3(SpectrogramClassifier):
     Args:
         version: version of the BirdNET model to use [default: "3.0"]
         - currently, only version "3.0" is supported; see also BirdNET_V2
+        format: model file format and runtime [default: "auto"]
+            - "auto": "coreml" if Apple MPS is available, "torch" if CUDA is
+              available, otherwise "openvino" on CPU, or "onnx" if openvino is not
+              installed. If the package needed for none of these (coremltools, or
+              openvino and onnxruntime) is installed, falls back to "torch" with a
+              warning.
+            - "torch": TorchScript checkpoint (.pt); runs on CPU, CUDA, or MPS and is
+              the only format that supports training / fine-tuning.
+            - "coreml": CoreML model run on CPU + Apple GPU (requires coremltools;
+              macOS only). Batches are run clip by clip.
+            - "onnx": ONNX model run with ONNX Runtime on CPU (requires onnxruntime).
+            - "tflite": TFLite model run with LiteRT on CPU (requires ai-edge-litert).
+              Batches are run clip by clip.
+            - "openvino": the ONNX model run with OpenVINO on CPU (requires openvino).
+              About 1.4x faster than "onnx" on an Apple M5 CPU, with the same scores.
+            All formats match PyTorch to about 2e-4 in scores (parity_tests/README.md).
+            The non-torch formats are much faster than "torch" on CPU (see
+            benchmarking/RESULTS.md).
         class_names: which column of the class labels to use as class names [default: "scientific_name"]
             - options: 'scientific_name', 'common_name', 'inat_id', 'ebird_code',
                 'common_name_en', and more: see `self.class_df.columns` for full list
@@ -177,21 +388,48 @@ class BirdNET_V3(SpectrogramClassifier):
     """
 
     def __init__(
-        self, version="3.0", class_names="scientific_name", resample_type="soxr_hq"
+        self,
+        version="3.0",
+        class_names="scientific_name",
+        resample_type="soxr_hq",
+        format="auto",
     ):
+        self.format = _resolve_birdnet3_format(format)
         # download model checkpoint and class labels from Hugging Face Hub
-        handles = BIRDNET_HF_HANDLES["3.0"]
-        weights_path = hf_download_cached(
-            handles["repo_id"],
-            handles["pt_checkpoint"],
-            revision=handles["revision"],
-        )
+        assert version in BIRDNET_HF_HANDLES, f"Unsupported BirdNET version: {version}"
+        assert (
+            version[0] == "3"
+        ), f"Use this class BirdNET_V3 for version 3.x and BirdNET_V2 for version 2.x. Passed version: {version}."
+        handles = BIRDNET_HF_HANDLES[version]
+        if self.format == "torch":
+            weights_path = hf_download_cached(
+                handles["repo_id"],
+                handles["pt_checkpoint"],
+                revision=handles["revision"],
+            )
+            arch = torch.jit.load(weights_path, map_location="cpu")
+        elif self.format in ("onnx", "openvino", "tflite"):
+            backend_cls, key = {
+                "onnx": (_ONNXRuntimeBackend, "onnx_fp32_checkpoint"),
+                "openvino": (_OpenVINOBackend, "onnx_fp32_checkpoint"),
+                "tflite": (_TFLiteBackend, "tflite_fp32_checkpoint"),
+            }[self.format]
+            arch = backend_cls(
+                hf_download_cached(
+                    handles["repo_id"], handles[key], revision=handles["revision"]
+                )
+            )
+        else:  # coreml
+            paths = [
+                hf_download_cached(handles["repo_id"], f, revision=handles["revision"])
+                for f in handles["coreml_files"]
+            ]
+            arch = _CoreMLBackend(_assemble_mlpackage(paths, handles["revision"]))
         classes_path = hf_download_cached(
             handles["repo_id"],
             handles["labels"],
             revision=handles["revision"],
         )
-        arch = torch.jit.load(weights_path, map_location="cpu")
         classes = pd.read_csv(classes_path)
         if class_names not in classes.columns:
             raise ValueError(
@@ -229,12 +467,17 @@ class BirdNET_V3(SpectrogramClassifier):
         """
         if not avgpool == True:
             raise NotImplementedError("Only avgpool=True is supported by BirdNET V3")
-        batch_data, _ = collate_to_torch_tensor(batch_samples)
-        logits, embeddings = self.network(batch_data.to(self.device))
-        returns = {
-            "logits": logits.detach().cpu(),
-            "embeddings": embeddings.detach().cpu(),
-        }
+        if self.format == "torch":
+            batch_data, _ = collate_to_torch_tensor(batch_samples)
+            batch_data = batch_data.to(self.device)
+        else:  # numpy arrays in and out
+            batch_data = np.stack([s.data.samples for s in batch_samples]).astype(
+                np.float32
+            )
+        logits, embeddings = self.network(batch_data)
+        if self.format == "torch":
+            logits, embeddings = logits.detach().cpu(), embeddings.detach().cpu()
+        returns = {"logits": logits, "embeddings": embeddings}
         return {k: v for k, v in returns.items() if k in targets}
 
 

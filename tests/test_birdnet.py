@@ -275,7 +275,7 @@ class TestBirdNET3Mocked:
     def test_init(self, fake_birdnet3_files):
         from bioacoustics_model_zoo import BirdNET_V3
 
-        model = BirdNET_V3()
+        model = BirdNET_V3(format="torch")
         assert model.preprocessor.sample_duration == 3
         assert model.preprocessor.sample_rate == 32000
         assert len(model.classes) == N_FAKE_CLASSES
@@ -287,19 +287,19 @@ class TestBirdNET3Mocked:
     def test_class_names_option(self, fake_birdnet3_files, col):
         from bioacoustics_model_zoo import BirdNET_V3
 
-        model = BirdNET_V3(class_names=col)
+        model = BirdNET_V3(format="torch", class_names=col)
         assert list(model.classes) == list(model.class_df[col])
 
     def test_invalid_class_names(self, fake_birdnet3_files):
         from bioacoustics_model_zoo import BirdNET_V3
 
         with pytest.raises(ValueError):
-            BirdNET_V3(class_names="not_a_column")
+            BirdNET_V3(format="torch", class_names="not_a_column")
 
     def test_predict(self, fake_birdnet3_files, sample_audio_path):
         from bioacoustics_model_zoo import BirdNET_V3
 
-        model = BirdNET_V3()
+        model = BirdNET_V3(format="torch")
         preds = model.predict([sample_audio_path])
         assert isinstance(preds, pd.DataFrame)
         assert len(preds) == N_CLIPS_10S
@@ -308,7 +308,7 @@ class TestBirdNET3Mocked:
     def test_embed(self, fake_birdnet3_files, sample_audio_path):
         from bioacoustics_model_zoo import BirdNET_V3
 
-        model = BirdNET_V3()
+        model = BirdNET_V3(format="torch")
         emb = model.embed([sample_audio_path])
         assert isinstance(emb, pd.DataFrame)
         assert emb.shape == (N_CLIPS_10S, N_EMBED)
@@ -318,7 +318,7 @@ class TestBirdNET3Mocked:
         from opensoundscape import Audio
         from opensoundscape.sample import AudioSample
 
-        model = BirdNET_V3()
+        model = BirdNET_V3(format="torch")
         # batch_forward does not move the network; keep everything on cpu
         model.device = torch.device("cpu")
         audio = Audio.from_file(sample_audio_path, sample_rate=32000).trim(0, 3)
@@ -344,7 +344,7 @@ class TestBirdNET3Mocked:
         from bioacoustics_model_zoo import BirdNET_V3
 
         with pytest.raises(NotImplementedError):
-            BirdNET_V3().generate_cams(samples=[])
+            BirdNET_V3(format="torch").generate_cams(samples=[])
 
 
 @pytest.mark.skipif(SKIP_BIRDNET3, reason="BirdNET_V3 dependencies not available")
@@ -356,7 +356,7 @@ class TestBirdNET3:
         from bioacoustics_model_zoo import BirdNET_V3
 
         try:
-            return BirdNET_V3()
+            return BirdNET_V3(format="torch")
         except Exception as e:
             pytest.skip(f"Could not download/load BirdNET V3: {e}")
 
@@ -464,3 +464,59 @@ def test_birdnet2_resample_type_argument(sample_audio_path, resample_type):
     loader = model.preprocessor.pipeline["load_audio"]
     assert loader.params["resample_type"] == resample_type
     assert model.predict([sample_audio_path]).shape == (N_CLIPS_10S, 6522)
+
+
+@pytest.mark.skipif(SKIP_BIRDNET3, reason="BirdNET_V3 dependencies not available")
+class TestBirdNET3Format:
+    """format="auto" chooses coreml (MPS), torch (CUDA), or openvino / onnx (CPU)"""
+
+    @staticmethod
+    def _resolve(monkeypatch, cuda, mps, installed, format="auto"):
+        import importlib.util
+        from bioacoustics_model_zoo.birdnet import _resolve_birdnet3_format
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
+        real = importlib.util.find_spec
+        runtimes = {"coremltools", "openvino", "onnxruntime"}
+
+        def find_spec(name, *args):
+            if name in runtimes:  # only what the test says is installed
+                return object() if name in installed else None
+            return real(name, *args)
+
+        monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+        return _resolve_birdnet3_format(format)
+
+    def test_auto_mps_is_coreml(self, monkeypatch):
+        assert self._resolve(monkeypatch, False, True, {"coremltools"}) == "coreml"
+
+    def test_auto_cuda_is_torch(self, monkeypatch):
+        assert self._resolve(monkeypatch, True, False, {"openvino"}) == "torch"
+
+    def test_auto_cpu_is_openvino(self, monkeypatch):
+        installed = {"openvino", "onnxruntime"}
+        assert self._resolve(monkeypatch, False, False, installed) == "openvino"
+
+    def test_auto_cpu_without_openvino_is_onnx(self, monkeypatch):
+        assert self._resolve(monkeypatch, False, False, {"onnxruntime"}) == "onnx"
+
+    def test_auto_falls_back_to_torch_with_warning(self, monkeypatch):
+        import importlib.util
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+        monkeypatch.setattr(importlib.util, "find_spec", lambda *a: None)
+        from bioacoustics_model_zoo.birdnet import _resolve_birdnet3_format
+
+        with pytest.warns(UserWarning, match="none of the faster runtimes"):
+            assert _resolve_birdnet3_format("auto") == "torch"
+
+    def test_explicit_format_is_kept(self, monkeypatch):
+        assert self._resolve(monkeypatch, True, True, set(), "openvino") == "openvino"
+
+    def test_invalid_format(self):
+        from bioacoustics_model_zoo import BirdNET_V3
+
+        with pytest.raises(ValueError, match="format"):
+            BirdNET_V3(format="keras")
