@@ -181,6 +181,12 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ### Added
 
+- **`HOWLish` wolf howl detector** (Campos et al. 2025): a VGGish CNN that scores
+  0.96 s examples of 8 kHz audio for wolf (*Canis lupus*) howls. `predict()`
+  follows the authors' detection pipeline v1.0.0 (moving average over 3
+  examples). Needs tensorflow. Weights:
+  [Zenodo](https://zenodo.org/records/24201346), MIT.
+
 - **`resample_type` argument for `BirdNET_V2` and `BirdNET_V3`.** The default,
   `"soxr_hq"`, is unchanged. `resample_type="scipy"` resamples each 3 s clip
   with `scipy.signal.resample`, exactly as the upstream `birdnet` package and
