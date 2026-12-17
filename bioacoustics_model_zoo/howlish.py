@@ -48,7 +48,7 @@ EXAMPLE_DURATION = ((N_FRAMES - 1) * HOP + WINDOW) / SAMPLE_RATE  # 1.0 s
 
 # Frozen graph (url, sha256) for each HOWLish release
 CHECKPOINTS = {
-    "v1.0.0": (
+    "1.0.0": (
         "https://zenodo.org/records/24201346/files/HOWLish_fg_100.pb",
         "583ec9e1fa464842d5e14de7c1fb0428a2e5a917134186027b42d03ab26f1965",
     ),
@@ -142,7 +142,7 @@ class HOWLish(TensorFlowModelWithPytorchClassifier):
     Inference only: embed() and train() are not supported.
 
     Args:
-        version: HOWLish release, a key of CHECKPOINTS [default: "v1.0.0"]
+        version: HOWLish release, a key of CHECKPOINTS [default: "1.0.0"]
         checkpoint_path: local path to the frozen graph (HOWLish_fg_100.pb);
             default downloads the version's graph to the model zoo cache
 
@@ -156,7 +156,7 @@ class HOWLish(TensorFlowModelWithPytorchClassifier):
     ```
     """
 
-    def __init__(self, version="v1.0.0", checkpoint_path=None):
+    def __init__(self, version="1.0.0", checkpoint_path=None):
         tf = require("tensorflow", "pip install tensorflow", needed_by="HOWLish")
 
         if version not in CHECKPOINTS:

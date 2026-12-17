@@ -89,12 +89,12 @@ def checkpoint():
     from bioacoustics_model_zoo.howlish import CHECKPOINTS
     from bioacoustics_model_zoo.utils import download_cached_file, verify_file_sha256
 
-    url, sha256 = CHECKPOINTS["v1.0.0"]
+    url, sha256 = CHECKPOINTS["1.0.0"]
     path = download_cached_file(
         url,
         filename=url.split("/")[-1],
         model_name="howlish",
-        model_version="v1.0.0",
+        model_version="1.0.0",
         sha256=sha256,
     )
     assert verify_file_sha256(path, sha256)
