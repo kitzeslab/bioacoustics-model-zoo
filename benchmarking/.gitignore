@@ -1,0 +1,9 @@
+audio_30min_32k.wav
+*.onnx
+*.tflite
+*.mlpackage
+*.zip
+coreml_hawkears2/
+coreml_perch2/
+coreml_birdnet3/
+onnxruntime_profile_*.json
