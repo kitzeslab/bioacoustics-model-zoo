@@ -20,6 +20,8 @@ OPTIONAL_PACKAGES = [
     "tensorflow",
     "kagglehub",
     "ai_edge_litert",
+    "onnxruntime",
+    "coremltools",
     "timm",
     "cv2",
     "transformers",

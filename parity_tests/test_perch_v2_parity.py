@@ -86,7 +86,7 @@ def bmz_model(upstream_model):
 
     # use the same checkpoint variant (CPU vs GPU SavedModel) that perch_hoplite chose
     is_cpu_variant = "perch_v2_cpu" in str(upstream_model.model_path)
-    return Perch2(device="cpu" if is_cpu_variant else "cuda")
+    return Perch2(format="tensorflow", device="cpu" if is_cpu_variant else "cuda")
 
 
 def run_upstream(model, audio_path, audio_key, like_bmz=True):

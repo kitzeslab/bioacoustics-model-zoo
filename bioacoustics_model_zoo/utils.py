@@ -397,3 +397,30 @@ class Ensemble(torch.nn.Module):
         """forward pass through the ensemble, average outputs from across models"""
         outputs = [model(x) for model in self.models]
         return torch.mean(torch.stack(outputs), dim=0)
+
+
+def assemble_mlpackage(downloaded_paths, files, package_name, cache_name, revision):
+    """Copy downloaded .mlpackage files into a real .mlpackage folder; returns its path
+
+    CoreML cannot compile a package whose files are symlinks, which is what the
+    Hugging Face cache holds. Copies once per revision, into the bmz cache.
+
+    Args:
+        downloaded_paths: local paths of the files, in the order of `files`
+        files: the files' paths relative to the .mlpackage folder
+        package_name: name of the .mlpackage folder
+        cache_name: name of the model's folder in the bmz cache
+        revision: revision of the files (the first 12 characters name the subfolder)
+    """
+    import shutil
+    from bioacoustics_model_zoo.cache import get_model_cache_dir
+
+    target = get_model_cache_dir(cache_name, revision[:12]) / package_name
+    for src, rel in zip(downloaded_paths, files):
+        dst = target / rel
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(dst.name + ".tmp")
+            shutil.copyfile(src, tmp)  # follows the symlink
+            tmp.rename(dst)
+    return str(target)

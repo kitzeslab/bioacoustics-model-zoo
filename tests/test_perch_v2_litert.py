@@ -91,7 +91,8 @@ class TestPerch2LiteRT:
         ):
             model = Perch2LiteRT(num_tflite_threads=2)
 
-        mock_download.assert_called_once_with(
+        # the class list (labels.csv) and the model are downloaded
+        mock_download.assert_any_call(
             repo_id="justinchuby/Perch-onnx",
             filename="perch_v2.tflite",
             revision="da88bf8c37c0b3068fc706fe509f633b9fbd28c1",

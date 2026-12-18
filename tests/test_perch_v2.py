@@ -45,14 +45,14 @@ class TestPerch2:
         mock_load.return_value = mock_tf_model
         mock_download.return_value = str(fake_perch2_hub_assets)
 
-        model = Perch2(device="cpu", version=1)
+        model = Perch2(format="tensorflow", device="cpu", version=1)
 
         mock_download.assert_called_once_with(
             "google/bird-vocalization-classifier/tensorFlow2/perch_v2_cpu/1"
         )
         mock_load.assert_called_once_with(str(fake_perch2_hub_assets))
 
-        assert model.tf_model is mock_tf_model
+        assert model.tf_model.saved_model is mock_tf_model
         # note: model.device is the torch device for the trainable classifier head;
         # the CPU checkpoint choice is verified by the Kaggle handle above
         assert model.version == 1
@@ -69,7 +69,7 @@ class TestPerch2:
         mock_load.return_value = MagicMock()
         mock_download.return_value = str(fake_perch2_hub_assets)
 
-        model = Perch2(device="cpu", version=1)
+        model = Perch2(format="tensorflow", device="cpu", version=1)
 
         assert hasattr(model, "predict")
         assert callable(model.predict)

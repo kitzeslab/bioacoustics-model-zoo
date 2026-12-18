@@ -177,13 +177,13 @@ Preprint:
 > van Merriënboer, B., Dumoulin, V., Hamer, J., Harrell, L., Burns, A., & Denton, T. (2025). Perch 2.0: The Bittern Lesson for Bioacoustics. arXiv preprint arXiv:2508.04665.
 
 
-Perch2 requires tensorflow >=2.20.0. For instance, update to the latest versions using:
+`bmz.Perch2(format="auto")` runs the model with the fastest runtime available, with scores matching TensorFlow to about 1e-4: on CPU ONNX Runtime (`pip install onnxruntime`, about 4x faster than TensorFlow), falling back to TensorFlow and then LiteRT; with CUDA, TensorFlow (the GPU model); on Apple silicon, CoreML (`pip install coremltools`; the fastest option, about 7x ONNX Runtime on an M5). Choose a runtime with `format="tensorflow"`, `"onnx"`, `"litert"` or `"coreml"`:
 
-```
-pip install --upgrade opensoundscape bioacoustics-model-zoo tensorflow kagglehub
-```
+- `"tensorflow"` requires tensorflow >=2.20.0 and kagglehub: `pip install --upgrade opensoundscape bioacoustics-model-zoo tensorflow kagglehub`. `device='cpu'` or `'cuda'` selects the CPU or GPU checkpoint.
+- `"onnx"` can be loaded without the classification head using `headless=True` for a much smaller and more efficient embedding-only model.
+- `"coreml"` only provides the `label` and `embedding` outputs.
 
-We also provide TFLite (bmz.Perch2LiteRT) and ONNX (bmz.Perch2ONNX) alternatives to the TensorFlow version of the Perch V2 model. These may be well suited for scenarios where installing TensorFlow is undesirable. The ONNX version can be loaded without the classification head using the headless=True argument for a much smaller and more efficient embedding-only model.
+`bmz.Perch2ONNX` and `bmz.Perch2LiteRT` are deprecated aliases of `Perch2(format="onnx")` and `Perch2(format="litert")`, and will be removed in a future release.
 
 Example: 
 

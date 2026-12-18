@@ -15,6 +15,21 @@ Notable changes to the Bioacoustics Model Zoo. The format follows
 
 ### Changed
 
+- **`Perch2` has a new `format` argument, and by default (`format="auto"`) no longer
+  always runs TensorFlow.** `"auto"` picks the fastest runtime: on CPU ONNX Runtime
+  (`pip install onnxruntime`; 171x vs 42x real time on an Apple M5, scores within 1.3e-4
+  of TensorFlow), else TensorFlow, else LiteRT; with CUDA (or `device="cuda"`) TensorFlow;
+  an explicit `version=` selects TensorFlow. Formats: `"tensorflow"` (`device` still selects
+  the CPU or GPU Kaggle checkpoint), `"onnx"` (with `headless=` and `no_dft=`), `"litert"`
+  (`num_tflite_threads=`) and `"coreml"` (`coreml_path=`; only the `label` and `embedding`
+  outputs, logits within 0.03 of TensorFlow; auto uses it on Apple MPS when coremltools is installed). Code that relied on the TensorFlow default should pass `format="tensorflow"`
+  (`Perch2.ebird_codes` is only set for TensorFlow). `Perch2.tf_model` now holds the runtime
+  backend rather than the SavedModel (for tensorflow: `.tf_model.saved_model`). Only the outputs requested in
+  `targets` are computed.
+  `Perch2ONNX` and `Perch2LiteRT` are deprecated (they warn, and are now `Perch2` subclasses
+  with the same preprocessing, outputs and classes; `Perch2ONNX` is no longer an OpenSoundscape
+  `ONNXModel`, so it has no `.ort_session`) and will be removed after one release.
+
 - **`BirdNET_V3` has a new `format` argument, and by default (`format="auto"`) no
   longer always runs the PyTorch model.** `"auto"` uses the CoreML model when Apple MPS
   is available (`pip install coremltools`), PyTorch when CUDA is available, and on CPU the

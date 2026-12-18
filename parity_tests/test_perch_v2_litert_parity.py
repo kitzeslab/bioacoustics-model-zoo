@@ -1,4 +1,4 @@
-"""Perch v2 LiteRT: BMZ `Perch2LiteRT` vs Google's reference pipeline in `perch_hoplite`
+"""Perch v2 LiteRT: BMZ `Perch2(format="litert")` vs Google's reference pipeline in `perch_hoplite`
 
 Upstream reference: perch_hoplite.zoo with the Kaggle SavedModel, as in
 test_perch_v2_parity.py (see that module for upstream's preprocessing):
@@ -76,9 +76,9 @@ def upstream_model():
 
 @pytest.fixture(scope="module")
 def bmz_model():
-    from bioacoustics_model_zoo import Perch2LiteRT
+    from bioacoustics_model_zoo import Perch2
 
-    return Perch2LiteRT()
+    return Perch2(format="litert")
 
 
 def run_upstream(model, audio_path, audio_key):
@@ -111,7 +111,7 @@ def test_logits_and_embeddings_match(upstream_model, bmz_model, audio_files, aud
     np.testing.assert_allclose(starts, np.arange(n) * 5.0)
 
     record_score_diffs(
-        "Perch2LiteRT", audio_key, bmz_logits.values[:n], up_logits, "logit"
+        "Perch2 litert", audio_key, bmz_logits.values[:n], up_logits, "logit"
     )
     assert_allclose_report(
         bmz_logits.values[:n], up_logits, atol=logit_atol, name="logits"
