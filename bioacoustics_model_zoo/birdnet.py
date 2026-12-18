@@ -266,25 +266,15 @@ class _OpenVINOBackend(_NonTorchNetwork):
 
 
 def _assemble_mlpackage(downloaded_paths, revision):
-    """Copy the downloaded .mlpackage files into a real .mlpackage folder
-
-    CoreML cannot compile a package whose files are symlinks, which is what the
-    Hugging Face cache holds. Copies once per revision, into the bmz cache.
-    """
-    import shutil
-    from bioacoustics_model_zoo.cache import get_model_cache_dir
+    """BirdNET V3's .mlpackage as a real folder in the bmz cache (see utils)"""
+    from bioacoustics_model_zoo.utils import assemble_mlpackage
 
     files = BIRDNET_HF_HANDLES["3.0"]["coreml_files"]
     package_name = Path(files[0]).parts[0]  # "<name>.mlpackage"
-    target = get_model_cache_dir("birdnet3_coreml", revision[:12]) / package_name
-    for src, rel in zip(downloaded_paths, files):
-        dst = target / Path(rel).relative_to(package_name)
-        if not dst.exists():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dst.with_name(dst.name + ".tmp")
-            shutil.copyfile(src, tmp)  # follows the symlink
-            tmp.rename(dst)
-    return str(target)
+    relative = [str(Path(f).relative_to(package_name)) for f in files]
+    return assemble_mlpackage(
+        downloaded_paths, relative, package_name, "birdnet3_coreml", revision
+    )
 
 
 class _CoreMLBackend(_NonTorchNetwork):
