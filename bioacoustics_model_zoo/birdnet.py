@@ -464,7 +464,8 @@ class BirdNET_V3(SpectrogramClassifier):
             batch_data = np.stack([s.data.samples for s in batch_samples]).astype(
                 np.float32
             )
-        logits, embeddings = self.network(batch_data)
+        with torch.no_grad():
+            logits, embeddings = self.network(batch_data)
         if self.format == "torch":
             logits, embeddings = logits.detach().cpu(), embeddings.detach().cpu()
         returns = {"logits": logits, "embeddings": embeddings}
