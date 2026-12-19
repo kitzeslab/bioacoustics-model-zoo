@@ -280,7 +280,7 @@ wheels = [
 
 [[package]]
 name = "bioacoustics-model-zoo"
-version = "0.14.2"
+version = "0.14.3"
 source = { editable = "." }
 dependencies = [
     { name = "huggingface-hub" },
