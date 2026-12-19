@@ -356,8 +356,8 @@ def collate_to_torch_tensor(audio_samples):
     """
     try:
         return (
-            torch.tensor([a.data.samples for a in audio_samples]),
-            torch.tensor([a.labels.values for a in audio_samples]),
+            torch.from_numpy(np.array([a.data.samples for a in audio_samples])),
+            torch.from_numpy(np.array([a.labels.values for a in audio_samples])),
         )
     except Exception as exc:
         raise ValueError(
