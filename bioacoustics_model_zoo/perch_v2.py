@@ -383,7 +383,7 @@ class Perch2(TensorFlowModelWithPytorchClassifier):
         # which model to load depends on whether GPU is available
         if device is None:
             device = "cuda" if torch.cuda.is_available() else "cpu"
-        if device in {"cuda","xla"}:
+        if device in {"cuda", "xla"}:
             # Load GPU-only model (use format='coreml' for Apple Silicon support)
             if version is None:
                 version = 2  # latest GPU-compatible as of Dec 2026

@@ -26,7 +26,9 @@ for l in open(HERE / "results.jsonl"):
     r = json.loads(l)
     rows[(r["model"], r["device"], r["threads"])].append(r)
 
-print("| Model | Format / runtime | Hardware | Time for 30 min audio (s) | Real-time factor (x) | Clips/s |")
+print(
+    "| Model | Format / runtime | Hardware | Time for 30 min audio (s) | Real-time factor (x) | Clips/s |"
+)
 print("|---|---|---|---|---|---|")
 for (m, d, t), rs in rows.items():
     name, fmt = LABEL[m]
@@ -36,4 +38,6 @@ for (m, d, t), rs in rows.items():
     mean = sum(times) / len(times)
     dur = rs[0]["audio_s"]
     runs = " / ".join(f"{x:.1f}" for x in times)
-    print(f"| {name} | {fmt} | {DEV[d]} | {mean:.1f} ({runs}) | {dur/mean:.0f} | {rs[0]['n_clips']/mean:.1f} |")
+    print(
+        f"| {name} | {fmt} | {DEV[d]} | {mean:.1f} ({runs}) | {dur/mean:.0f} | {rs[0]['n_clips']/mean:.1f} |"
+    )

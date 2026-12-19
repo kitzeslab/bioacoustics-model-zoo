@@ -7,6 +7,7 @@ Same interface as export_hawkears2_coreml.py: input "spec" (B, 1, H, W) float32,
 Batch dimension is dynamic unless --fixed-batch is given.
 Files go to benchmarking/onnx_hawkears2/<ckpt name>.onnx (git-ignored).
 """
+
 import argparse, glob, time
 from pathlib import Path
 import numpy as np
@@ -30,7 +31,11 @@ class Wrap(torch.nn.Module):
 
 
 def export(ckpt, out, hw, fixed_batch=None, opset=17):
-    model = model_loader.load_from_checkpoint(ckpt, apply_training_config=False).to("cpu").eval()
+    model = (
+        model_loader.load_from_checkpoint(ckpt, apply_training_config=False)
+        .to("cpu")
+        .eval()
+    )
     fold_scaled_std_convs(model)
     model.cfg.audio.spec_duration = 4.0 if hw[0] == 64 else 3.0
     b = fixed_batch or 2
@@ -39,9 +44,21 @@ def export(ckpt, out, hw, fixed_batch=None, opset=17):
     with torch.inference_mode():
         ref = w(x)
     names = [f"out{i}" for i in range(len(ref))]
-    dyn = None if fixed_batch else {"spec": {0: "batch"}, **{n: {0: "batch"} for n in names}}
-    torch.onnx.export(w, (x,), str(out), input_names=["spec"], output_names=names,
-                      dynamic_axes=dyn, opset_version=opset, dynamo=False)
+    dyn = (
+        None
+        if fixed_batch
+        else {"spec": {0: "batch"}, **{n: {0: "batch"} for n in names}}
+    )
+    torch.onnx.export(
+        w,
+        (x,),
+        str(out),
+        input_names=["spec"],
+        output_names=names,
+        dynamic_axes=dyn,
+        opset_version=opset,
+        dynamo=False,
+    )
     return w, x, ref
 
 
@@ -52,7 +69,10 @@ if __name__ == "__main__":
     ap.add_argument("--fixed-batch", type=int, default=None)
     ap.add_argument("--only", default="")
     a = ap.parse_args()
-    data = Path(get_model_cache_dir("hawkears2", __import__("hawkears").__version__)) / "data"
+    data = (
+        Path(get_model_cache_dir("hawkears2", __import__("hawkears").__version__))
+        / "data"
+    )
     outdir = HERE / "onnx_hawkears2"
     outdir.mkdir(exist_ok=True)
     for ck in sorted(glob.glob(str(data / "ckpt*" / "*.ckpt"))):
@@ -70,4 +90,7 @@ if __name__ == "__main__":
             reft = w(xt)
         pred = sess.run(None, {"spec": xt.numpy()})
         diffs = [float(np.abs(p - r.numpy()).max()) for p, r in zip(pred, reft)]
-        print(f"{name}: {time.time()-t0:.0f}s outputs={[tuple(r.shape) for r in reft]} max|onnx-torch|={diffs}", flush=True)
+        print(
+            f"{name}: {time.time()-t0:.0f}s outputs={[tuple(r.shape) for r in reft]} max|onnx-torch|={diffs}",
+            flush=True,
+        )

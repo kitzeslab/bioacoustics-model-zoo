@@ -7,6 +7,7 @@ Outputs: raw segment logits and frame logits (sigmoid / Platt scaling is applied
 outside the model, as in britekit's BaseModel.predict).
 Files go to benchmarking/coreml_hawkears2/b{B}/<ckpt name>.mlpackage (git-ignored).
 """
+
 import argparse, glob, os, time
 from pathlib import Path
 import numpy as np
@@ -31,7 +32,11 @@ class Wrap(torch.nn.Module):
 
 
 def export(ckpt, out, batch, precision, hw):
-    model = model_loader.load_from_checkpoint(ckpt, apply_training_config=False).to("cpu").eval()
+    model = (
+        model_loader.load_from_checkpoint(ckpt, apply_training_config=False)
+        .to("cpu")
+        .eval()
+    )
     fold_scaled_std_convs(model)
     # the SED frame count is baked into the trace (F.interpolate to sed_fps * spec_duration): use the
     # inference-time spectrogram duration (3 s main models, 4 s low band), not the checkpoint's (5 s)
@@ -57,11 +62,16 @@ def export(ckpt, out, batch, precision, hw):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--batch", type=int, default=32)
-    ap.add_argument("--fp32", action="store_true", help="FP32 instead of FP16 weights/compute")
+    ap.add_argument(
+        "--fp32", action="store_true", help="FP32 instead of FP16 weights/compute"
+    )
     ap.add_argument("--only", default="")
     a = ap.parse_args()
     precision = ct.precision.FLOAT32 if a.fp32 else ct.precision.FLOAT16
-    data = Path(get_model_cache_dir("hawkears2", __import__("hawkears").__version__)) / "data"
+    data = (
+        Path(get_model_cache_dir("hawkears2", __import__("hawkears").__version__))
+        / "data"
+    )
     outdir = HERE / "coreml_hawkears2" / f"b{a.batch}{'_fp32' if a.fp32 else ''}"
     outdir.mkdir(parents=True, exist_ok=True)
     for ck in sorted(glob.glob(str(data / "ckpt*" / "*.ckpt"))):
@@ -75,5 +85,11 @@ if __name__ == "__main__":
         hw = (64, 384) if "low-band" in ck else (192, 384)
         ml, x, ref = export(ck, out, a.batch, precision, hw)
         pred = ml.predict({"spec": x.numpy()})
-        diffs = [float(np.abs(np.asarray(pred[f"out{i}"]) - r.numpy()).max()) for i, r in enumerate(ref)]
-        print(f"{name}: {time.time()-t0:.0f}s outputs={[tuple(r.shape) for r in ref]} max|coreml-torch|={diffs}", flush=True)
+        diffs = [
+            float(np.abs(np.asarray(pred[f"out{i}"]) - r.numpy()).max())
+            for i, r in enumerate(ref)
+        ]
+        print(
+            f"{name}: {time.time()-t0:.0f}s outputs={[tuple(r.shape) for r in ref]} max|coreml-torch|={diffs}",
+            flush=True,
+        )

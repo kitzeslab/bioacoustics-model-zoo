@@ -248,7 +248,8 @@ def patch_britekit_coreml(device_key, batch_size):
 def patch_britekit_onnx(device_key, batch_size):
     """Replace britekit's BaseModel.predict with ONNX Runtime sessions of the models exported by
     export_hawkears2_onnx.py (dynamic batch; looked up by checkpoint file name). Same post-processing
-    (Platt scaling + sigmoid/softmax) as britekit's BaseModel.predict and the CoreML patch."""
+    (Platt scaling + sigmoid/softmax) as britekit's BaseModel.predict and the CoreML patch.
+    """
     import onnxruntime as ort
     from britekit.models import model_loader
     from britekit.models.base_model import BaseModel
@@ -257,7 +258,10 @@ def patch_britekit_onnx(device_key, batch_size):
     orig_load = model_loader.load_from_checkpoint
     cache = {}
     calls = {}
-    providers = {"cpu": ["CPUExecutionProvider"], "mps": ["CoreMLExecutionProvider", "CPUExecutionProvider"]}[device_key]
+    providers = {
+        "cpu": ["CPUExecutionProvider"],
+        "mps": ["CoreMLExecutionProvider", "CPUExecutionProvider"],
+    }[device_key]
 
     def load(path, *a, **k):
         m = orig_load(path, *a, **k)
@@ -267,11 +271,16 @@ def patch_britekit_onnx(device_key, batch_size):
     def predict(self, x, device=None):
         name = self._bmz_ckpt
         if name not in cache:
-            cache[name] = ort.InferenceSession(str(pkg_dir / f"{name}.onnx"), providers=providers)
+            cache[name] = ort.InferenceSession(
+                str(pkg_dir / f"{name}.onnx"), providers=providers
+            )
         sess = cache[name]
         calls[name] = calls.get(name, 0) + 1
         x = np.asarray(x, dtype=np.float32)
-        outs = [sess.run(None, {"spec": x[i : i + batch_size]}) for i in range(0, len(x), batch_size)]
+        outs = [
+            sess.run(None, {"spec": x[i : i + batch_size]})
+            for i in range(0, len(x), batch_size)
+        ]
         seg = np.concatenate([o[0] for o in outs])
         fr = np.concatenate([o[1] for o in outs]) if len(outs[0]) > 1 else None
         w = self.cfg.infer.scaling_coefficient
@@ -281,7 +290,9 @@ def patch_britekit_onnx(device_key, batch_size):
             seg = sig(seg)
             fr = None if fr is None else sig(fr)
         else:
-            sm = lambda z, ax: np.exp(z - z.max(ax, keepdims=True)) / np.exp(z - z.max(ax, keepdims=True)).sum(ax, keepdims=True)
+            sm = lambda z, ax: np.exp(z - z.max(ax, keepdims=True)) / np.exp(
+                z - z.max(ax, keepdims=True)
+            ).sum(ax, keepdims=True)
             seg = sm(seg, 1)
             fr = None if fr is None else sm(fr, 1)
         return seg.astype(np.float32), None if fr is None else fr.astype(np.float32)
@@ -293,7 +304,8 @@ def patch_britekit_onnx(device_key, batch_size):
 
 def make_perch2_coreml(device, batch_size):
     """Perch2ONNX preprocessing/predict() scaffolding with the forward pass replaced by the
-    CoreML model from export_perch2_coreml.py (fixed batch; the last block is zero-padded)."""
+    CoreML model from export_perch2_coreml.py (fixed batch; the last block is zero-padded).
+    """
     import coremltools as ct
     import bioacoustics_model_zoo as bmz
 
@@ -302,16 +314,23 @@ def make_perch2_coreml(device, batch_size):
         "mps": ct.ComputeUnit.CPU_AND_GPU,
         "all": ct.ComputeUnit.ALL,
     }[device]
-    cm = ct.models.MLModel(str(HERE / "coreml_perch2" / f"b{batch_size}.mlpackage"), compute_units=units)
+    cm = ct.models.MLModel(
+        str(HERE / "coreml_perch2" / f"b{batch_size}.mlpackage"), compute_units=units
+    )
 
     class _Perch2CoreML(bmz.Perch2ONNX):
         def batch_forward(self, batch_samples, targets=None, avgpool=False):
             X = np.stack([s.data.samples for s in batch_samples]).astype(np.float32)
             n = len(X)
             if n < batch_size:
-                X = np.concatenate([X, np.zeros((batch_size - n, X.shape[1]), np.float32)])
+                X = np.concatenate(
+                    [X, np.zeros((batch_size - n, X.shape[1]), np.float32)]
+                )
             o = cm.predict({"audio": X})
-            out = {"label": np.asarray(o["label"])[:n], "embedding": np.asarray(o["embedding"])[:n]}
+            out = {
+                "label": np.asarray(o["label"])[:n],
+                "embedding": np.asarray(o["embedding"])[:n],
+            }
             keys = out.keys() if targets is None else targets
             return {k: v for k, v in out.items() if k in keys}
 
@@ -348,7 +367,9 @@ def load_model(name, device, threads, batch_size):
         m._coreml_calls = patch_britekit_coreml(device, batch_size)
         return m
     if name == "hawkears2_onnx":
-        sys.modules["openvino"] = None  # keep britekit's own OpenVINO path out of this row
+        sys.modules["openvino"] = (
+            None  # keep britekit's own OpenVINO path out of this row
+        )
         import bioacoustics_model_zoo as bmz
 
         m = bmz.HawkEars2()
@@ -404,7 +425,9 @@ def predict(model, name, audio, device, batch_size, clips=None):
         # HE2_SPEC_DEVICE=cpu: compute spectrograms on the CPU while the CoreML models use `device`
         import os
 
-        spec_dev = os.environ.get("HE2_SPEC_DEVICE", "cpu" if device == "cpu" else "mps")
+        spec_dev = os.environ.get(
+            "HE2_SPEC_DEVICE", "cpu" if device == "cpu" else "mps"
+        )
         return model.predict(audio, device=spec_dev, **kw)
     return model.predict(audio, **kw)
 
@@ -418,7 +441,11 @@ def main():
     ap.add_argument("--threads", type=int, default=1, help="tflite threads")
     ap.add_argument("--warmup-audio", default=None, help="short file for warm-up")
     ap.add_argument("--note", default="")
-    ap.add_argument("--save-scores", default=None, help="pickle the timed predict() DataFrame here (for parity checks)")
+    ap.add_argument(
+        "--save-scores",
+        default=None,
+        help="pickle the timed predict() DataFrame here (for parity checks)",
+    )
     a = ap.parse_args()
 
     import torch

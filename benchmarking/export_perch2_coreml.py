@@ -10,6 +10,7 @@ Input: audio (B, 160000) float32 (5 s at 32 kHz, already normalized as in Perch2
 Outputs kept: embedding (B,1536) and label (B,14795) logits (spectrogram and
 spatial_embedding outputs are dropped).
 """
+
 import argparse, time
 from pathlib import Path
 import numpy as np, onnx, torch, torch.nn.functional as F, coremltools as ct
@@ -28,18 +29,23 @@ class OnnxInterp(torch.nn.Module):
         for i in g.initializer:
             a = numpy_helper.to_array(i)
             if a.dtype.kind == "f":
-                self.register_buffer(self._k(i.name), torch.from_numpy(a.astype(np.float32)))
+                self.register_buffer(
+                    self._k(i.name), torch.from_numpy(a.astype(np.float32))
+                )
             else:
                 self.consts[i.name] = a
         self.nodes = list(g.node)
-        self.fused_silu = {}  # Mul node output name -> its x input; intermediate nodes are skipped
+        self.fused_silu = (
+            {}
+        )  # Mul node output name -> its x input; intermediate nodes are skipped
         self.skip = set()
         if fuse_silu:
             self._find_silu()
 
     def _find_silu(self):
         """Swish/SiLU is exported as x * (1 / (1 + exp(-x))): Neg, Exp, Add, Div, Mul (5 ops, 104x).
-        Replace each with one silu op (fewer memory-bound elementwise ops on GPU / ANE)."""
+        Replace each with one silu op (fewer memory-bound elementwise ops on GPU / ANE).
+        """
         cons = {}
         for k, n in enumerate(self.nodes):
             for i in n.input:
@@ -66,6 +72,7 @@ class OnnxInterp(torch.nn.Module):
 
     def forward(self, x):
         env = {self.inp: x}
+
         def get(name):
             if name in env:
                 return env[name]
@@ -73,8 +80,10 @@ class OnnxInterp(torch.nn.Module):
             if hasattr(self, k):
                 return getattr(self, k)
             return self.consts[name]
+
         def ints(name):
             return [int(v) for v in np.asarray(self.consts[name]).reshape(-1)]
+
         for k, nd in enumerate(self.nodes):
             if k in self.skip:
                 continue
@@ -84,13 +93,20 @@ class OnnxInterp(torch.nn.Module):
             op = nd.op_type
             at = {a.name: onnx.helper.get_attribute_value(a) for a in nd.attribute}
             i = [get(n) if n else None for n in nd.input]
-            if op == "Add": o = i[0] + i[1]
-            elif op == "Mul": o = i[0] * i[1]
-            elif op == "Div": o = i[0] / i[1]
-            elif op == "Neg": o = -i[0]
-            elif op == "Exp": o = torch.exp(i[0])
-            elif op == "Log": o = torch.log(i[0])
-            elif op == "Sqrt": o = torch.sqrt(i[0])
+            if op == "Add":
+                o = i[0] + i[1]
+            elif op == "Mul":
+                o = i[0] * i[1]
+            elif op == "Div":
+                o = i[0] / i[1]
+            elif op == "Neg":
+                o = -i[0]
+            elif op == "Exp":
+                o = torch.exp(i[0])
+            elif op == "Log":
+                o = torch.log(i[0])
+            elif op == "Sqrt":
+                o = torch.sqrt(i[0])
             elif op == "MatMul":
                 a_, b_ = i[0], i[1]
                 if a_.dim() == 4 and b_.dim() == 2:
@@ -102,12 +118,21 @@ class OnnxInterp(torch.nn.Module):
                     o = torch.matmul(a_, b_)
             elif op == "Max":
                 # elementwise max with a scalar constant (a floor value)
-                o = torch.clamp(i[0], min=float(np.asarray(i[1]))) if not torch.is_tensor(i[1]) or i[1].dim() == 0 else torch.maximum(i[0], i[1])
-            elif op == "Transpose": o = i[0].permute(*at["perm"])
+                o = (
+                    torch.clamp(i[0], min=float(np.asarray(i[1])))
+                    if not torch.is_tensor(i[1]) or i[1].dim() == 0
+                    else torch.maximum(i[0], i[1])
+                )
+            elif op == "Transpose":
+                o = i[0].permute(*at["perm"])
             elif op == "Reshape":
                 shp = ints(nd.input[1])
                 if i[0].dim() == 3 and shp[1:3] == [16, 4]:
-                    shp = [shp[0], 64, *shp[3:]]  # head: (B,64,N) -> (B,64,C,K) instead of (B,16,4,C,K)
+                    shp = [
+                        shp[0],
+                        64,
+                        *shp[3:],
+                    ]  # head: (B,64,N) -> (B,64,C,K) instead of (B,16,4,C,K)
                 o = i[0].reshape(*shp)
             elif op == "Unsqueeze":
                 o = i[0]
@@ -119,21 +144,37 @@ class OnnxInterp(torch.nn.Module):
                 if p[0] != p[2] or p[1] != p[3]:  # asymmetric ("SAME") padding
                     x_in = F.pad(x_in, (p[1], p[3], p[0], p[2]))
                     p = [0, 0, 0, 0]
-                o = F.conv2d(x_in, i[1], i[2] if len(i) > 2 else None, stride=at["strides"],
-                             padding=(p[0], p[1]), dilation=at["dilations"], groups=at["group"])
+                o = F.conv2d(
+                    x_in,
+                    i[1],
+                    i[2] if len(i) > 2 else None,
+                    stride=at["strides"],
+                    padding=(p[0], p[1]),
+                    dilation=at["dilations"],
+                    groups=at["group"],
+                )
             elif op == "Pad":
-                p = ints(nd.input[1]); nd_ = len(p) // 2
-                assert all(v == 0 for v in p[: nd_ - 1]) and all(v == 0 for v in p[nd_ : 2 * nd_ - 1])
+                p = ints(nd.input[1])
+                nd_ = len(p) // 2
+                assert all(v == 0 for v in p[: nd_ - 1]) and all(
+                    v == 0 for v in p[nd_ : 2 * nd_ - 1]
+                )
                 o = F.pad(i[0], (p[nd_ - 1], p[2 * nd_ - 1]))
             elif op == "ReduceSum":
                 o = torch.sum(i[0], dim=ints(nd.input[1]), keepdim=bool(at["keepdims"]))
             elif op == "ReduceMax":
                 ax = ints(nd.input[1])
                 if i[0].dim() == 4 and ax == [1, 2]:
-                    ax = [1]  # head: max over the 64 flattened positions (was axes 1,2 of a 5-D tensor)
+                    ax = [
+                        1
+                    ]  # head: max over the 64 flattened positions (was axes 1,2 of a 5-D tensor)
                 o = torch.amax(i[0], dim=ax, keepdim=bool(at["keepdims"]))
             elif op == "ReduceL2":
-                o = torch.sqrt(torch.sum(i[0] * i[0], dim=ints(nd.input[1]), keepdim=bool(at["keepdims"])))
+                o = torch.sqrt(
+                    torch.sum(
+                        i[0] * i[0], dim=ints(nd.input[1]), keepdim=bool(at["keepdims"])
+                    )
+                )
             else:
                 raise NotImplementedError(op)
             env[nd.output[0]] = o
@@ -144,9 +185,17 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--fp32", action="store_true")
-    ap.add_argument("--fuse-silu", action="store_true", help="fuse the 5-op Swish pattern into silu (no faster, and less accurate in FP16: off by default)")
+    ap.add_argument(
+        "--fuse-silu",
+        action="store_true",
+        help="fuse the 5-op Swish pattern into silu (no faster, and less accurate in FP16: off by default)",
+    )
     ap.add_argument("--tag", default="", help="suffix for the output file name")
-    ap.add_argument("--outputs", default="embedding,label", help="comma list of ONNX outputs to keep")
+    ap.add_argument(
+        "--outputs",
+        default="embedding,label",
+        help="comma list of ONNX outputs to keep",
+    )
     a = ap.parse_args()
     from bioacoustics_model_zoo import Perch2
     import onnxruntime as ort
@@ -161,9 +210,14 @@ if __name__ == "__main__":
     with torch.inference_mode():
         ref = w(x)
     sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
-    ort_out = dict(zip([o.name for o in sess.get_outputs()], sess.run(None, {"inputs": x.numpy()})))
+    ort_out = dict(
+        zip([o.name for o in sess.get_outputs()], sess.run(None, {"inputs": x.numpy()}))
+    )
     for k, r in zip(keep, ref):
-        print(f"interpreter vs onnxruntime {k}: max abs diff {np.abs(r.numpy() - ort_out[k]).max():.2e} (range {ort_out[k].min():.2f}..{ort_out[k].max():.2f})", flush=True)
+        print(
+            f"interpreter vs onnxruntime {k}: max abs diff {np.abs(r.numpy() - ort_out[k]).max():.2e} (range {ort_out[k].min():.2f}..{ort_out[k].max():.2f})",
+            flush=True,
+        )
     traced = torch.jit.trace(w, x, check_trace=False)
     # FP16 overflows in the spectrogram frontend (sums of squares over the DFT), so keep all
     # ops up to and including the log-mel in FP32 and run the backbone in FP16.
@@ -189,13 +243,19 @@ if __name__ == "__main__":
         compute_precision=precision,
         minimum_deployment_target=ct.target.macOS14,
     )
-    out = HERE / "coreml_perch2" / f"b{a.batch}{'_fp32' if a.fp32 else ''}{'_fused' if a.fuse_silu else ''}{a.tag}.mlpackage"
+    out = (
+        HERE
+        / "coreml_perch2"
+        / f"b{a.batch}{'_fp32' if a.fp32 else ''}{'_fused' if a.fuse_silu else ''}{a.tag}.mlpackage"
+    )
     out.parent.mkdir(exist_ok=True)
     ml.save(str(out))
     pred = ml.predict({"audio": x.numpy()})
     for n in keep:
         d = np.abs(np.asarray(pred[n]) - ort_out[n])
-        print(f"coreml vs onnxruntime {n}: max abs diff {d.max():.4f}, mean {d.mean():.5f}")
+        print(
+            f"coreml vs onnxruntime {n}: max abs diff {d.max():.4f}, mean {d.mean():.5f}"
+        )
     print(f"saved {out} in {time.time()-t0:.0f}s")
     # the process can hang at interpreter shutdown after a CoreML predict: exit immediately
     import os

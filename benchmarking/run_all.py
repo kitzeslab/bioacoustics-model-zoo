@@ -73,9 +73,20 @@ if __name__ == "__main__":
         if a.only not in model:
             continue
         for rep in range(a.repeats):
-            cmd = [sys.executable, str(HERE / "bench.py"), "--model", model,
-                   "--device", device, "--threads", str(threads),
-                   "--audio", str(AUDIO), "--note", f"rep{rep}"]
+            cmd = [
+                sys.executable,
+                str(HERE / "bench.py"),
+                "--model",
+                model,
+                "--device",
+                device,
+                "--threads",
+                str(threads),
+                "--audio",
+                str(AUDIO),
+                "--note",
+                f"rep{rep}",
+            ]
             print(" ".join(cmd[2:]), flush=True)
             p = subprocess.run(cmd, capture_output=True, text=True)
             line = [l for l in p.stdout.splitlines() if l.startswith("RESULT ")]
